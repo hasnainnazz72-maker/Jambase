@@ -257,6 +257,19 @@ export default function App() {
     }
   }, []);
 
+  // Block unauthorized regular members who try to navigate to admin URLs directly
+  useEffect(() => {
+    if (isAdminRoute && user && !user.isAdmin) {
+      if (window.history.pushState) {
+        window.history.pushState(null, '', '/');
+      } else {
+        window.location.hash = '';
+      }
+      setIsAdminRoute(false);
+      showToast('Access Denied: Administrative portal is restricted to authorized operators.');
+    }
+  }, [isAdminRoute, user, showToast]);
+
   useEffect(() => {
     if (!isAdminRoute) {
       loadAllData();

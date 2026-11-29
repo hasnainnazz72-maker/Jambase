@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Lock, Phone, User as UserIcon, RefreshCw, ShieldCheck, ChevronDown, Search, AlertCircle, Users, Check } from 'lucide-react';
+import { X, Lock, Phone, User as UserIcon, RefreshCw, ChevronDown, Search, AlertCircle, Users, Check, Music } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { COUNTRY_CODES, CountryCode } from '../../data/countryCodes';
+import { COUNTRY_CODES, CountryCode, validateAndFormatPhoneNumber } from '../../data/countryCodes';
 import { api } from '../../services/api';
 import { User } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -132,12 +132,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filteredCountries = COUNTRY_CODES.filter(
-    (c) =>
-      c.name.toLowerCase().includes(countrySearch.toLowerCase()) ||
-      c.dial_code.includes(countrySearch) ||
-      c.code.toLowerCase().includes(countrySearch.toLowerCase())
-  );
+  const cleanSearch = countrySearch.trim().toLowerCase();
+  const searchDigits = cleanSearch.replace(/[^0-9]/g, '');
+  const filteredCountries = COUNTRY_CODES.filter((c) => {
+    if (!cleanSearch) return true;
+    const nameMatch = c.name.toLowerCase().includes(cleanSearch);
+    const isoMatch = c.code.toLowerCase().includes(cleanSearch);
+    const dialMatch = c.dial_code.toLowerCase().includes(cleanSearch);
+    const digitsMatch = searchDigits ? c.dial_code.replace(/[^0-9]/g, '').includes(searchDigits) : false;
+    return nameMatch || isoMatch || dialMatch || digitsMatch;
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,6 +156,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMsg('Please enter your mobile phone number');
         return;
       }
+
+      // Validate phone number using Google libphonenumber standards
+      const phoneValidation = validateAndFormatPhoneNumber(phone, selectedCountry.code);
+      if (!phoneValidation.isValid) {
+        setErrorMsg(phoneValidation.error || `Please enter a valid telephone number for ${selectedCountry.name} (${selectedCountry.dial_code}).`);
+        return;
+      }
+
       if (password.length < 6) {
         setErrorMsg('Password must be at least 6 characters long');
         return;
@@ -172,10 +184,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ? effectiveLockedCode
           : (referralCode.trim().toUpperCase() || undefined);
 
+        // Submit cleanly parsed dialing code and national phone digits to prevent duplicates
         const res = await api.registerUser({
           username: username.trim(),
-          countryCode: selectedCountry.dial_code,
-          phone: phone.trim(),
+          countryCode: phoneValidation.countryCallingCode || selectedCountry.dial_code,
+          phone: phoneValidation.nationalNumber || phone.trim(),
           password,
           referralCode: boundReferralCode
         });
@@ -228,7 +241,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#DC2626] to-[#EF4444] text-[#FDE047] flex items-center justify-center font-black shadow-lg shadow-[#DC2626]/30 border border-[#E5A93C]/40">
-              <ShieldCheck size={22} />
+              <Music size={22} />
             </span>
             <div>
               <h3 className="text-base font-black text-white">
@@ -423,7 +436,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
               {isCodeLocked && (
                 <p className="text-[10px] text-[#E5A93C]/90 mt-1 font-medium flex items-center gap-1">
-                  <ShieldCheck size={12} className="shrink-0 text-[#E5A93C]" />
+                  <Check size={12} className="shrink-0 text-[#E5A93C]" />
                   Pre-filled & bound from referral link. Assigned directly to inviter's team.
                 </p>
               )}
@@ -481,21 +494,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ? t('auth.submitRegister', 'Register New Account')
               : t('auth.submitLogin', 'Sign In')}
           </button>
-
-          {/* Admin Console Shortcut */}
-          <div className="pt-2 text-center">
-            <button
-              type="button"
-              onClick={() => {
-                window.location.hash = '#/admin';
-                window.location.reload();
-              }}
-              className="text-[11px] text-neutral-500 hover:text-amber-400 font-mono transition-colors inline-flex items-center gap-1"
-            >
-              <ShieldCheck size={12} />
-              <span>Admin Console Portal</span>
-            </button>
-          </div>
         </form>
 
         {/* Country Picker Sub-Modal */}

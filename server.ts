@@ -964,35 +964,9 @@ app.post('/api/team/claim-commission', (req, res) => {
   });
 });
 
-// POST Admin Distribute Multi-Tier Referral Commission (16% Level A / 8% Level B / 4% Level C)
-app.post('/api/admin/distribute-team-commission', (req, res) => {
-  const { targetUserId, sourceMemberId, sourceMemberName, tierLevel, baseAmount, notes } = req.body;
-  const userToCredit = targetUserId || PRIMARY_USER_ID;
-  const tier = (parseInt(tierLevel, 10) || 1) as 1 | 2 | 3;
-  const base = parseFloat(baseAmount) || 100.0;
 
-  const result = creditTeamCommission(
-    userToCredit,
-    sourceMemberId || 'ref-admin-sim',
-    sourceMemberName || 'Team_Member',
-    tier,
-    base,
-    notes
-  );
+// Note: /api/admin/distribute-team-commission is defined in the Admin Routes section with requireAdminAuth
 
-  if (!result) {
-    return res.status(400).json({ error: 'Could not credit team commission. Amount must be positive.' });
-  }
-
-  const updatedUser = recalculateUserState(userToCredit);
-
-  res.json({
-    success: true,
-    message: `Credited +$${result.commissionAmount.toFixed(2)} USDT commission (Tier ${tier}) to ${updatedUser?.username || userToCredit}`,
-    result,
-    user: updatedUser
-  });
-});
 
 // POST Settle Ticket Purchases (Check and unfreeze/credit 2-min tickets)
 app.post('/api/tickets/settle', (req, res) => {
@@ -1626,12 +1600,27 @@ app.post('/api/auth/register', (req, res) => {
   }
 
   const cleanUsername = username.trim();
-  const cleanPhone = `${countryCode || '+92'} ${phone.trim()}`;
+  let dial = (countryCode || '+92').trim();
+  if (!dial.startsWith('+')) dial = `+${dial}`;
+  const dialDigits = dial.replace('+', '');
+
+  let rawPhone = phone.trim().replace(/[\s()-]/g, '');
+  if (rawPhone.startsWith('+')) {
+    if (rawPhone.startsWith(dial)) {
+      rawPhone = rawPhone.slice(dial.length);
+    }
+  } else if (rawPhone.startsWith(dialDigits)) {
+    rawPhone = rawPhone.slice(dialDigits.length);
+  }
+  if (rawPhone.startsWith('0') && rawPhone.length > 8) {
+    rawPhone = rawPhone.slice(1);
+  }
+  const cleanPhone = `${dial} ${rawPhone}`;
 
   // Check if username or phone already exists
   const existingUser = Object.values(users).find(
     u => u.username.toLowerCase() === cleanUsername.toLowerCase() ||
-         (u.phone && u.phone === cleanPhone)
+         (u.phone && (u.phone === cleanPhone || u.phone.replace(/[\s()-]/g, '') === `${dial}${rawPhone}`))
   );
   if (existingUser) {
     return res.status(400).json({ error: `An account with username "${cleanUsername}" or this phone number already exists.` });
@@ -2906,6 +2895,36 @@ app.post('/api/admin/referrals/:id/toggle-valid', requireAdminAuth, (req, res) =
     success: true,
     referral: ref,
     user: users[PRIMARY_USER_ID]
+  });
+});
+
+// POST Admin Distribute Multi-Tier Referral Commission (Protected with requireAdminAuth)
+app.post('/api/admin/distribute-team-commission', requireAdminAuth, (req, res) => {
+  const { targetUserId, sourceMemberId, sourceMemberName, tierLevel, baseAmount, notes } = req.body;
+  const userToCredit = targetUserId || PRIMARY_USER_ID;
+  const tier = (parseInt(tierLevel, 10) || 1) as 1 | 2 | 3;
+  const base = parseFloat(baseAmount) || 100.0;
+
+  const result = creditTeamCommission(
+    userToCredit,
+    sourceMemberId || 'ref-admin-sim',
+    sourceMemberName || 'Team_Member',
+    tier,
+    base,
+    notes
+  );
+
+  if (!result) {
+    return res.status(400).json({ error: 'Could not credit team commission. Amount must be positive.' });
+  }
+
+  const updatedUser = recalculateUserState(userToCredit);
+
+  res.json({
+    success: true,
+    message: `Credited +$${result.commissionAmount.toFixed(2)} USDT commission (Tier ${tier}) to ${updatedUser?.username || userToCredit}`,
+    result,
+    user: updatedUser
   });
 });
 

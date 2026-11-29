@@ -7,8 +7,7 @@ import {
   Clock,
   UserPlus,
   CircleDot,
-  Globe,
-  ShieldCheck
+  Globe
 } from 'lucide-react';
 import { User, VIPTier, PlatformNotice } from '../../types';
 import { api, TeamResponse, FinanceResponse, IncomeResponse } from '../../services/api';
@@ -295,17 +294,6 @@ export const MineView: React.FC<MineViewProps> = ({
           className="text-sm font-bold text-neutral-300 hover:text-white transition-colors py-2 px-6 rounded-xl hover:bg-neutral-900"
         >
           {t('mine.logout', 'Sign out')}
-        </button>
-
-        <button
-          onClick={() => {
-            window.location.hash = '#/admin';
-            window.location.reload();
-          }}
-          className="text-xs text-neutral-500 hover:text-amber-400 font-mono transition-colors inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-neutral-900 border border-transparent hover:border-neutral-800"
-        >
-          <ShieldCheck size={13} />
-          <span>Admin Portal Console</span>
         </button>
       </div>
 
