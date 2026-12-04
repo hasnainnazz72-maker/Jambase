@@ -3,7 +3,7 @@ import { X, Lock, Phone, User as UserIcon, RefreshCw, ChevronDown, Search, Alert
 import confetti from 'canvas-confetti';
 import { COUNTRY_CODES, CountryCode, validateAndFormatPhoneNumber } from '../../data/countryCodes';
 import { api } from '../../services/api';
-import { User } from '../../types';
+import { User, CurrencyCode } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
 
 interface AuthModalProps {
@@ -35,6 +35,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   
   // Country Code selector - defaults to US (+1) or first country
   const [selectedCountry, setSelectedCountry] = useState<CountryCode>(COUNTRY_CODES[0]);
+  const [preferredCurrency, setPreferredCurrency] = useState<CurrencyCode>('USD');
+  const [currencyTouched, setCurrencyTouched] = useState(false);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [countrySearch, setCountrySearch] = useState('');
 
@@ -190,7 +192,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           countryCode: phoneValidation.countryCallingCode || selectedCountry.dial_code,
           phone: phoneValidation.nationalNumber || phone.trim(),
           password,
-          referralCode: boundReferralCode
+          referralCode: boundReferralCode,
+          preferredCurrency
         });
 
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
@@ -354,6 +357,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Preferred Currency System Selector (Registration Mode - Zero Financial Amounts) */}
+          {mode === 'register' && (
+            <div>
+              <label className="text-[11px] font-semibold text-neutral-300 mb-1 block">
+                Primary Account Currency System
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredCurrency('USD');
+                    setCurrencyTouched(true);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    preferredCurrency === 'USD'
+                      ? 'bg-[#DC2626]/20 border-[#E5A93C] text-white'
+                      : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  USD (USDT)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredCurrency('ETB');
+                    setCurrencyTouched(true);
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                    preferredCurrency === 'ETB'
+                      ? 'bg-emerald-900/30 border-emerald-400 text-emerald-200'
+                      : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  Ethiopian Birr (ETB)
+                </button>
+              </div>
+              <span className="text-[10px] text-neutral-400 mt-1 block">
+                Both USD and ETB systems remain strictly independent.
+              </span>
             </div>
           )}
 
@@ -530,6 +575,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   key={`${country.code}-${country.dial_code}`}
                   onClick={() => {
                     setSelectedCountry(country);
+                    if (!currencyTouched && country.code === 'ET') {
+                      setPreferredCurrency('ETB');
+                    }
                     setShowCountryPicker(false);
                   }}
                   className={`p-2.5 rounded-xl flex items-center justify-between hover:bg-neutral-900 cursor-pointer ${

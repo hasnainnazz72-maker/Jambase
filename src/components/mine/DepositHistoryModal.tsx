@@ -4,11 +4,11 @@ import {
   ArrowDownLeft,
   CheckCircle2,
   Clock,
+  XCircle,
   Copy,
-  Check,
-  QrCode
+  Check
 } from 'lucide-react';
-import { DepositRequest } from '../../types';
+import { DepositRequest, CurrencyCode } from '../../types';
 
 interface DepositHistoryModalProps {
   isOpen: boolean;
@@ -22,6 +22,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
   deposits
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>('ALL');
 
   if (!isOpen) return null;
 
@@ -30,6 +31,10 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
+
+  const filtered = (deposits || []).filter(d =>
+    currencyFilter === 'ALL' ? true : (d.currency || 'USD').toUpperCase() === currencyFilter
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -45,7 +50,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Deposit History</h2>
-              <p className="text-[10px] text-neutral-400">Recharges, Networks & Transaction References</p>
+              <p className="text-[10px] text-neutral-400">USD (USDT) & ETB (CBE) Deposit Records</p>
             </div>
           </div>
           <button
@@ -58,48 +63,93 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {deposits.length === 0 ? (
+          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-[11px] font-bold">
+            {(['ALL', 'USD', 'ETB'] as const).map(c => (
+              <button
+                key={c}
+                onClick={() => setCurrencyFilter(c)}
+                className={`py-1 rounded-lg transition-colors ${
+                  currencyFilter === c
+                    ? c === 'ETB'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#DC2626] text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {c === 'ALL' ? 'All Deposits' : c}
+              </button>
+            ))}
+          </div>
+
+          {filtered.length === 0 ? (
             <div className="p-10 text-center text-xs text-neutral-500 bg-neutral-900/40 rounded-2xl border border-neutral-800">
               No deposit records found.
             </div>
           ) : (
-            deposits.map((dep) => (
-              <div
-                key={dep.id}
-                className="p-4 rounded-2xl bg-[#14161f] border border-neutral-800 space-y-2 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-[#E5A93C] text-sm font-mono">
-                      +${dep.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
-                      {dep.bankName || dep.network || 'USDT'}
-                    </span>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#DC2626]/15 text-[#FDE047] border border-[#DC2626]/30 flex items-center gap-1">
-                    <CheckCircle2 size={10} /> {dep.status}
-                  </span>
-                </div>
+            filtered.map((dep) => {
+              const isEtb = (dep.currency || 'USD').toUpperCase() === 'ETB';
+              const isPending = dep.status === 'Pending';
+              const isRejected = dep.status === 'Rejected';
+              const amtFormatted = dep.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-                {(dep.referenceNumber || dep.txHash) && (
-                  <div className="p-2 rounded-xl bg-black/60 border border-neutral-800/80 flex items-center justify-between text-[10px] font-mono text-neutral-400">
-                    <span className="truncate max-w-[240px]">Ref: {dep.referenceNumber || dep.txHash}</span>
-                    <button
-                      onClick={() => handleCopy((dep.referenceNumber || dep.txHash)!, dep.id)}
-                      className="text-neutral-400 hover:text-white shrink-0 ml-1"
+              return (
+                <div
+                  key={dep.id}
+                  className={`p-4 rounded-2xl bg-[#14161f] border space-y-2 text-xs ${
+                    isEtb ? 'border-emerald-500/30' : 'border-neutral-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`font-extrabold text-sm font-mono ${isEtb ? 'text-emerald-400' : 'text-[#E5A93C]'}`}>
+                        +{!isEtb && '$'}{amtFormatted} {isEtb ? 'ETB' : 'USDT'}
+                      </span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300">
+                        {dep.bankName || dep.network || (isEtb ? 'CBE' : 'USDT')}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 ${
+                        isPending
+                          ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                          : isRejected
+                          ? 'bg-red-500/15 text-red-400 border border-red-500/30'
+                          : 'bg-[#DC2626]/15 text-[#FDE047] border border-[#DC2626]/30'
+                      }`}
                     >
-                      {copiedId === dep.id ? <Check size={11} className="text-[#E5A93C]" /> : <Copy size={11} />}
-                    </button>
+                      {isPending ? <Clock size={10} /> : isRejected ? <XCircle size={10} /> : <CheckCircle2 size={10} />}
+                      {dep.status}
+                    </span>
                   </div>
-                )}
 
-                <div className="flex items-center justify-between text-[10px] text-neutral-500 pt-1 border-t border-neutral-800/60">
-                  <span>ID: {dep.id}</span>
-                  <span>{new Date(dep.createdAt).toLocaleString()}</span>
+                  {(dep.referenceNumber || dep.txHash) && (
+                    <div className="p-2 rounded-xl bg-black/60 border border-neutral-800/80 flex items-center justify-between text-[10px] font-mono text-neutral-400">
+                      <span className="truncate max-w-[240px]">
+                        Ref: {dep.referenceNumber || dep.txHash}
+                        {dep.depositDate ? ` • Date: ${dep.depositDate}` : ''}
+                      </span>
+                      <button
+                        onClick={() => handleCopy((dep.referenceNumber || dep.txHash)!, dep.id)}
+                        className="text-neutral-400 hover:text-white shrink-0 ml-1"
+                      >
+                        {copiedId === dep.id ? <Check size={11} className="text-[#E5A93C]" /> : <Copy size={11} />}
+                      </button>
+                    </div>
+                  )}
+
+                  {dep.rejectReason && (
+                    <div className="p-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 text-[10px]">
+                      Reason: {dep.rejectReason}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-[10px] text-neutral-500 pt-1 border-t border-neutral-800/60">
+                    <span>ID: {dep.id}</span>
+                    <span>{new Date(dep.createdAt).toLocaleString()}</span>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

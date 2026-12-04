@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  X,
-  Lock,
-  Clock,
-  ShieldCheck,
-  AlertCircle,
-  ArrowRight
-} from 'lucide-react';
+import { X, Lock } from 'lucide-react';
 import { User, WithdrawalRequest } from '../../types';
 
 interface FrozenAssetsModalProps {
@@ -26,6 +19,8 @@ export const FrozenAssetsModal: React.FC<FrozenAssetsModalProps> = ({
 
   const safeWithdrawals = withdrawals || [];
   const pendingWd = safeWithdrawals.filter(w => w.status === 'Pending');
+  const usdFrozen = user?.usdFrozenBalance ?? user?.frozenBalance ?? 0;
+  const etbFrozen = user?.etbFrozenBalance ?? 0;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -41,7 +36,7 @@ export const FrozenAssetsModal: React.FC<FrozenAssetsModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Frozen Assets Breakdown</h2>
-              <p className="text-[10px] text-neutral-400">Reserved balances & pending withdrawal audits</p>
+              <p className="text-[10px] text-neutral-400">Independent USD & ETB Reserved Balances</p>
             </div>
           </div>
           <button
@@ -54,18 +49,20 @@ export const FrozenAssetsModal: React.FC<FrozenAssetsModalProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-          {/* Main Card */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#1b1712] to-[#12131a] border border-amber-500/30">
-            <span className="text-[11px] text-neutral-400 block font-medium">Total Currently Frozen</span>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-2xl font-extrabold text-amber-300">
-                ${(user?.frozenBalance ?? user?.usdFrozenBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {/* Dual Currency Frozen Cards */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#1b1712] to-[#12131a] border border-amber-500/30">
+              <span className="text-[10px] text-neutral-400 block font-medium">USD Frozen</span>
+              <span className="text-lg font-extrabold text-amber-300 mt-1 block">
+                ${usdFrozen.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
               </span>
-              <span className="text-xs text-neutral-400">USDT</span>
             </div>
-            <p className="text-[11px] text-neutral-400 mt-2 leading-relaxed">
-              Frozen assets remain part of your <strong>Total Assets (${user?.totalAssets.toLocaleString()} USDT)</strong> and count towards your VIP Tier calculation and daily income yield generation until finalized.
-            </p>
+            <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#071f17] to-[#12131a] border border-emerald-500/30">
+              <span className="text-[10px] text-neutral-400 block font-medium">ETB Frozen</span>
+              <span className="text-lg font-extrabold text-emerald-300 mt-1 block">
+                {etbFrozen.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+              </span>
+            </div>
           </div>
 
           {/* Pending Queue Items */}
@@ -76,21 +73,25 @@ export const FrozenAssetsModal: React.FC<FrozenAssetsModalProps> = ({
                 No active pending withdrawals or locked orders.
               </div>
             ) : (
-              pendingWd.map(w => (
-                <div key={w.id} className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-white">Withdrawal Hold (#{w.txId})</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                      Pending Audit
-                    </span>
+              pendingWd.map(w => {
+                const isEtb = (w.currency || 'USD').toUpperCase() === 'ETB';
+                const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                return (
+                  <div key={w.id} className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-white">Withdrawal Hold (#{w.txId || w.id})</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Pending Audit
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-neutral-400 text-[11px]">
+                      <span>Hold Amount: <strong className="text-white">{!isEtb && '$'}{fmt(w.amount)} {isEtb ? 'ETB' : 'USDT'}</strong></span>
+                      <span>Net Payout: <strong className={`${isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'} font-mono`}>{!isEtb && '$'}{fmt(w.netAmount)} {isEtb ? 'ETB' : 'USDT'}</strong></span>
+                    </div>
+                    <span className="text-[10px] text-neutral-500 block">Submitted: {new Date(w.createdAt).toLocaleString()}</span>
                   </div>
-                  <div className="flex items-center justify-between text-neutral-400 text-[11px]">
-                    <span>Hold Amount: <strong className="text-white">${w.amount.toLocaleString()} USDT</strong></span>
-                    <span>Net to Receive: <strong className="text-[#E5A93C] font-mono">${w.netAmount.toLocaleString()} USDT</strong></span>
-                  </div>
-                  <span className="text-[10px] text-neutral-500 block">Submitted: {new Date(w.createdAt).toLocaleString()}</span>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

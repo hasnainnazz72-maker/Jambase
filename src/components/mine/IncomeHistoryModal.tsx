@@ -1,16 +1,6 @@
 import React, { useState } from 'react';
-import {
-  X,
-  TrendingUp,
-  Calendar,
-  Sparkles,
-  CheckCircle2,
-  Filter,
-  DollarSign,
-  Users,
-  Award
-} from 'lucide-react';
-import { IncomeRecord, User } from '../../types';
+import { X, TrendingUp } from 'lucide-react';
+import { IncomeRecord, User, CurrencyCode } from '../../types';
 
 interface IncomeHistoryModalProps {
   isOpen: boolean;
@@ -26,10 +16,17 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
   user
 }) => {
   const [filter, setFilter] = useState<'all' | 'vip_profit' | 'team_commission'>('all');
+  const [currencyFilter, setCurrencyFilter] = useState<CurrencyCode>(
+    user?.activeCurrency === 'ETB' ? 'ETB' : 'USD'
+  );
 
   if (!isOpen) return null;
 
-  const safeRecords = records || [];
+  const isEtb = currencyFilter === 'ETB';
+  const safeRecords = (records || []).filter(
+    r => (r.currency || 'USD').toUpperCase() === currencyFilter
+  );
+
   const filtered = safeRecords.filter(r => {
     if (filter === 'all') return true;
     if (filter === 'vip_profit') return r.categoryType === 'vip_profit' || r.categoryType === 'ticket';
@@ -45,6 +42,21 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
     .filter(r => r.categoryType === 'team_commission')
     .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
 
+  const displayTotalAssets = isEtb ? (user?.etbTotalAssets ?? (user?.etbBalance || 0)) : (user?.usdTotalAssets ?? user?.totalAssets ?? 0);
+  const displayAvailable = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? user?.balance ?? 0);
+  const displayDailyProfit = isEtb ? (user?.todayEtbProfit ?? 0) : (user?.todayUsdProfit ?? user?.todayVipProfit ?? 0);
+  const displayTotalEarned = isEtb
+    ? (user?.etbTotalEarnedIncome ?? vipProfitTotal + teamCommissionTotal)
+    : (user?.usdTotalEarnedIncome ?? user?.totalEarnedIncome ?? vipProfitTotal + teamCommissionTotal);
+  const displayTotalVipProfit = isEtb ? (user?.etbTotalVipProfit ?? vipProfitTotal) : (user?.usdTotalVipProfit ?? user?.totalVipProfit ?? vipProfitTotal);
+  const displayTotalTeamComm = isEtb ? (user?.etbTotalTeamCommission ?? teamCommissionTotal) : (user?.usdTotalTeamCommission ?? user?.totalTeamCommission ?? teamCommissionTotal);
+  const displayVip = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
+
+  const fmt = (val: number) => {
+    const str = Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return isEtb ? `${str} ETB` : `$${str} USDT`;
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
@@ -58,8 +70,8 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
               <TrendingUp size={16} />
             </div>
             <div>
-              <h2 className="text-sm font-extrabold text-white">Earning Ledgers & Income History</h2>
-              <p className="text-[10px] text-neutral-400">Additive VIP Profits, Team Rebates & Unique TX IDs</p>
+              <h2 className="text-sm font-extrabold text-white">Daily Profit & Income History</h2>
+              <p className="text-[10px] text-neutral-400">Strict {currencyFilter} VIP Profits & Team Commissions</p>
             </div>
           </div>
           <button
@@ -72,34 +84,70 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+          {/* Currency Selector */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-xs font-black">
+            <button
+              type="button"
+              onClick={() => setCurrencyFilter('USD')}
+              className={`py-1.5 rounded-lg transition-colors ${!isEtb ? 'bg-[#DC2626] text-white' : 'text-neutral-400 hover:text-white'}`}
+            >
+              USD (USDT) Ledger
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrencyFilter('ETB')}
+              className={`py-1.5 rounded-lg transition-colors ${isEtb ? 'bg-emerald-600 text-white' : 'text-neutral-400 hover:text-white'}`}
+            >
+              Ethiopian Birr (ETB) Ledger
+            </button>
+          </div>
+
           {/* Summary Box with Separate Totals */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#2a0808] to-[#12080a] border border-[#DC2626]/40 space-y-3">
+          <div className={`p-4 rounded-2xl border space-y-3 ${
+            isEtb
+              ? 'bg-gradient-to-br from-[#071f17] to-[#0b1312] border-emerald-500/40'
+              : 'bg-gradient-to-br from-[#2a0808] to-[#12080a] border-[#DC2626]/40'
+          }`}>
             <div className="flex items-center justify-between">
               <div>
-                <span className="text-[11px] text-neutral-400 block font-medium">Total Earned Income</span>
-                <span className="text-2xl font-extrabold text-[#E5A93C]">
-                  ${(user?.totalEarnedIncome ?? 84.50).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                <span className="text-[11px] text-neutral-400 block font-medium">
+                  Accumulated {currencyFilter} Income
+                </span>
+                <span className={`text-2xl font-extrabold ${isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'}`}>
+                  {fmt(displayTotalEarned)}
                 </span>
               </div>
               <div className="text-right">
-                <span className="text-[10px] text-neutral-400 block font-medium">Current VIP Tier</span>
-                <span className="text-xs font-black text-white px-2 py-0.5 rounded bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30">
-                  VIP {user?.vipLevel || 1}
+                <span className="text-[10px] text-neutral-400 block font-medium">Active Tier</span>
+                <span className={`text-xs font-black px-2 py-0.5 rounded border ${
+                  isEtb
+                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                    : 'bg-[#DC2626]/20 text-[#FDE047] border-[#DC2626]/30'
+                }`}>
+                  {isEtb ? `ETB VIP ${displayVip}` : `VIP ${displayVip}`}
                 </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-neutral-800/80 text-xs">
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-neutral-800/80 text-xs">
               <div className="p-2.5 rounded-xl bg-black/40 border border-neutral-800">
-                <span className="text-[10px] text-neutral-400 block">VIP Profit Ledger:</span>
-                <span className="font-extrabold text-[#E5A93C]">
-                  ${(user?.totalVipProfit ?? vipProfitTotal ?? 54.50).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                <span className="text-[10px] text-neutral-400 block">Total {currencyFilter} Investment:</span>
+                <span className="font-extrabold text-white">{fmt(displayTotalAssets)}</span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-black/40 border border-neutral-800">
+                <span className="text-[10px] text-neutral-400 block">Available {currencyFilter} Balance:</span>
+                <span className="font-extrabold text-white">{fmt(displayAvailable)}</span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-black/40 border border-neutral-800">
+                <span className="text-[10px] text-neutral-400 block">Today's {currencyFilter} Profit:</span>
+                <span className={`font-extrabold ${isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'}`}>
+                  +{fmt(displayDailyProfit)}
                 </span>
               </div>
               <div className="p-2.5 rounded-xl bg-black/40 border border-neutral-800">
-                <span className="text-[10px] text-neutral-400 block">Team Commission Ledger:</span>
-                <span className="font-extrabold text-amber-400">
-                  ${(user?.totalTeamCommission ?? teamCommissionTotal ?? 30.00).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                <span className="text-[10px] text-neutral-400 block">VIP + Team Split:</span>
+                <span className="font-bold text-neutral-200 text-[10px] block">
+                  {fmt(displayTotalVipProfit)} / {fmt(displayTotalTeamComm)}
                 </span>
               </div>
             </div>
@@ -117,7 +165,9 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
                 onClick={() => setFilter(f.id as any)}
                 className={`px-3 py-1.5 rounded-xl whitespace-nowrap transition-colors ${
                   filter === f.id
-                    ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-white font-bold shadow-sm border border-[#E5A93C]/40'
+                    ? isEtb
+                      ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                      : 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-white font-bold shadow-sm border border-[#E5A93C]/40'
                     : 'bg-neutral-900 text-neutral-400 border border-neutral-800 hover:text-white'
                 }`}
               >
@@ -128,7 +178,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
 
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-xs text-neutral-500 bg-neutral-900/40 rounded-2xl border border-neutral-800">
-              No income records found for this category.
+              No {currencyFilter} income records found for this category.
             </div>
           ) : (
             <div className="space-y-3">
@@ -138,7 +188,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
                   <div
                     key={record.id}
                     className={`p-4 rounded-2xl bg-[#14161f] border space-y-2.5 text-xs ${
-                      isCommission ? 'border-amber-500/30' : 'border-[#DC2626]/30'
+                      isEtb ? 'border-emerald-500/30' : isCommission ? 'border-amber-500/30' : 'border-[#DC2626]/30'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -152,15 +202,15 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
                                 : 'bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30'
                             }`}
                           >
-                            {isCommission ? `Tier ${record.commissionTier || 1} Rebate` : `VIP ${record.vipLevel} Yield`}
+                            {isCommission ? `Tier ${record.commissionTier || 1} Rebate` : `${currencyFilter} VIP ${record.vipLevel}`}
                           </span>
                         </div>
                         <span className="text-[10px] text-neutral-400 mt-0.5 block">
-                          Rate: {(record.dailyRate * 100).toFixed(1)}% {isCommission ? 'Rebate Dividend' : 'Configured VIP Yield'}
+                          Rate: {(record.dailyRate * 100).toFixed(1)}% {isCommission ? 'Rebate Dividend' : 'Daily Compound Rate'}
                         </span>
                       </div>
-                      <span className={`text-base font-extrabold ${isCommission ? 'text-amber-400' : 'text-[#E5A93C]'}`}>
-                        +${record.incomeAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                      <span className={`text-base font-extrabold ${isEtb ? 'text-emerald-300' : isCommission ? 'text-amber-400' : 'text-[#E5A93C]'}`}>
+                        +{fmt(record.incomeAmount)}
                       </span>
                     </div>
 
@@ -172,10 +222,10 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
 
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-neutral-400 pt-2 border-t border-neutral-800/80">
                       <div>
-                        Previous Balance: <strong className="text-neutral-300">${record.previousBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</strong>
+                        Previous: <strong className="text-neutral-300">{fmt(record.previousBalance)}</strong>
                       </div>
                       <div>
-                        New Balance: <strong className="text-[#E5A93C]">${record.newBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</strong>
+                        New Balance: <strong className={isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'}>{fmt(record.newBalance)}</strong>
                       </div>
                     </div>
 

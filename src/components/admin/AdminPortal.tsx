@@ -33,10 +33,23 @@ import {
   History,
   AlertTriangle,
   FileCode,
-  ArrowDownLeft
+  ArrowDownLeft,
+  Coins,
+  Sliders,
+  TrendingUp,
+  Award
 } from 'lucide-react';
 import { api, AdminOverviewResponse } from '../../services/api';
-import { Ticket, ReferralMember, WithdrawalRequest, DepositRequest, BackupSnapshot, DatabaseIntegrityReport, AuditLogEntry } from '../../types';
+import {
+  Ticket,
+  ReferralMember,
+  WithdrawalRequest,
+  DepositRequest,
+  BackupSnapshot,
+  DatabaseIntegrityReport,
+  AuditLogEntry,
+  PlatformCurrencyConfig
+} from '../../types';
 import { MemberManagementView } from './MemberManagementView';
 import { WithdrawalApprovalQueue } from './WithdrawalApprovalQueue';
 import { RechargeApprovalQueue } from './RechargeApprovalQueue';
@@ -59,10 +72,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Admin Dashboard state
-  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups'>('members');
+  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'etb_finance' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups'>('members');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // ETB Finance Report & Dual-Currency Settings state
+  const [etbReport, setEtbReport] = useState<Awaited<ReturnType<typeof api.getAdminEtbReport>> | null>(null);
+  const [currencyConfig, setCurrencyConfig] = useState<PlatformCurrencyConfig | null>(null);
+  const [loadingEtbFinance, setLoadingEtbFinance] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configForm, setConfigForm] = useState({
+    etbMinDeposit: '2000',
+    etbMinWithdrawal: '500',
+    etbWithdrawalFeePct: '5',
+    etbCryptoWithdrawEnabled: false,
+    etbToUsdRate: '125',
+    usdMinDeposit: '10',
+    usdMinWithdrawal: '6',
+    usdWithdrawalFeePct: '5'
+  });
 
   // Real-Time Sync & Live Audit Stream state
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
@@ -309,6 +338,97 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
       setTimeout(() => setActionMsg(null), 3500);
     } catch (err: any) {
       setActionMsg({ text: err.message || 'Failed to update Telegram contact', isError: true });
+    }
+  };
+
+  const loadEtbFinanceAndConfig = async (silent = false) => {
+    if (!silent) setLoadingEtbFinance(true);
+    try {
+      const [cfgRes, reportRes] = await Promise.all([
+        api.getAdminCurrencyConfig(),
+        api.getAdminEtbReport()
+      ]);
+      if (cfgRes?.config) {
+        const c = cfgRes.config;
+        setCurrencyConfig(c);
+        setConfigForm({
+          etbMinDeposit: String(c.etbMinDeposit ?? 2000),
+          etbMinWithdrawal: String(c.etbMinWithdrawal ?? 500),
+          etbWithdrawalFeePct: String(Number(((c.etbWithdrawalFeeRate ?? 0.05) * 100).toFixed(2))),
+          etbCryptoWithdrawEnabled: Boolean(c.etbCryptoWithdrawEnabled),
+          etbToUsdRate: String(c.etbToUsdRate ?? 125),
+          usdMinDeposit: String(c.usdMinDeposit ?? 10),
+          usdMinWithdrawal: String(c.usdMinWithdrawal ?? 6),
+          usdWithdrawalFeePct: String(Number(((c.usdWithdrawalFeeRate ?? 0.05) * 100).toFixed(2)))
+        });
+      }
+      if (reportRes) {
+        setEtbReport(reportRes);
+      }
+    } catch (err: any) {
+      if (!silent) {
+        setActionMsg({ text: err.message || 'Failed to load ETB financial report', isError: true });
+      }
+    } finally {
+      if (!silent) setLoadingEtbFinance(false);
+    }
+  };
+
+  const handleSaveCurrencyConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const etbMinDeposit = Number(configForm.etbMinDeposit);
+    const etbMinWithdrawal = Number(configForm.etbMinWithdrawal);
+    const etbWithdrawalFeeRate = Number(configForm.etbWithdrawalFeePct) / 100;
+    const etbToUsdRate = Number(configForm.etbToUsdRate);
+    const usdMinDeposit = Number(configForm.usdMinDeposit);
+    const usdMinWithdrawal = Number(configForm.usdMinWithdrawal);
+    const usdWithdrawalFeeRate = Number(configForm.usdWithdrawalFeePct) / 100;
+
+    if (!Number.isFinite(etbMinDeposit) || etbMinDeposit < 100) {
+      setActionMsg({ text: 'ETB minimum deposit must be at least 100 ETB.', isError: true });
+      return;
+    }
+    if (!Number.isFinite(etbMinWithdrawal) || etbMinWithdrawal < 50) {
+      setActionMsg({ text: 'ETB minimum withdrawal must be at least 50 ETB.', isError: true });
+      return;
+    }
+    if (!Number.isFinite(etbWithdrawalFeeRate) || etbWithdrawalFeeRate < 0 || etbWithdrawalFeeRate > 0.5) {
+      setActionMsg({ text: 'ETB withdrawal fee must be between 0% and 50%.', isError: true });
+      return;
+    }
+    if (!Number.isFinite(etbToUsdRate) || etbToUsdRate <= 0) {
+      setActionMsg({ text: 'ETB to USDT conversion rate must be greater than 0.', isError: true });
+      return;
+    }
+    if (!Number.isFinite(usdMinDeposit) || usdMinDeposit < 1 || !Number.isFinite(usdMinWithdrawal) || usdMinWithdrawal < 1) {
+      setActionMsg({ text: 'USD minimum deposit and withdrawal must be at least $1 USDT.', isError: true });
+      return;
+    }
+    if (!Number.isFinite(usdWithdrawalFeeRate) || usdWithdrawalFeeRate < 0 || usdWithdrawalFeeRate > 0.5) {
+      setActionMsg({ text: 'USD withdrawal fee must be between 0% and 50%.', isError: true });
+      return;
+    }
+
+    setSavingConfig(true);
+    try {
+      const res = await api.updateAdminCurrencyConfig({
+        etbMinDeposit,
+        etbMinWithdrawal,
+        etbWithdrawalFeeRate,
+        etbCryptoWithdrawEnabled: configForm.etbCryptoWithdrawEnabled,
+        etbToUsdRate,
+        usdMinDeposit,
+        usdMinWithdrawal,
+        usdWithdrawalFeeRate
+      });
+      setCurrencyConfig(res.config);
+      setActionMsg({ text: res.message || 'Dual-currency financial configuration saved!' });
+      await Promise.all([loadEtbFinanceAndConfig(true), loadDashboardData(true)]);
+      setTimeout(() => setActionMsg(null), 4000);
+    } catch (err: any) {
+      setActionMsg({ text: err.message || 'Failed to save currency configuration', isError: true });
+    } finally {
+      setSavingConfig(false);
     }
   };
 
@@ -617,7 +737,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
         )}
 
         {/* Top KPI Metrics Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
           <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
             <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
               <span>Total Members</span>
@@ -643,7 +763,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
               <ArrowDownLeft size={16} className="text-amber-400" />
             </div>
             <div className="text-2xl font-black text-amber-400 mt-1.5">{overview?.pendingDeposits || 0}</div>
-            <span className="text-[10px] text-neutral-500 font-mono">Recharge queue</span>
+            <span className="text-[10px] text-neutral-500 font-mono">USD &amp; CBE queue</span>
           </div>
 
           <div
@@ -655,20 +775,43 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             }`}
           >
             <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span>Pending Withdrawals</span>
+              <span>Pending Payouts</span>
               <Clock size={16} className="text-amber-400" />
             </div>
             <div className="text-2xl font-black text-amber-400 mt-1.5">{overview?.pendingWithdrawals || 0}</div>
             <span className="text-[10px] text-neutral-500 font-mono">Requires review</span>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
-            <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span>Marketplace Tickets</span>
-              <TicketIcon size={16} className="text-emerald-400" />
+          <div className="p-4 rounded-2xl bg-[#11131a] border border-emerald-500/20">
+            <div className="flex items-center justify-between text-emerald-300 text-xs font-semibold">
+              <span>System A • USD</span>
+              <DollarSign size={16} className="text-emerald-400" />
             </div>
-            <div className="text-2xl font-black text-white mt-1.5">{overview?.totalTickets || 0}</div>
-            <span className="text-[10px] text-neutral-500 font-mono">{overview?.activeTickets || 0} active</span>
+            <div className="text-xl font-black text-emerald-400 mt-1.5 font-mono truncate">
+              ${(overview?.totalUsdBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">
+              Assets: ${(overview?.totalUsdAssets || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+            </span>
+          </div>
+
+          <div
+            onClick={() => {
+              setActiveTab('etb_finance');
+              loadEtbFinanceAndConfig();
+            }}
+            className="p-4 rounded-2xl bg-[#11131a] border border-amber-500/25 hover:border-amber-500/50 transition-all cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-amber-300 text-xs font-semibold">
+              <span>System B • ETB</span>
+              <Coins size={16} className="text-amber-400" />
+            </div>
+            <div className="text-xl font-black text-amber-300 mt-1.5 font-mono truncate">
+              {(overview?.totalEtbBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">
+              Assets: {(overview?.totalEtbAssets || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+            </span>
           </div>
 
           <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
@@ -679,7 +822,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             <div className="text-2xl font-black text-purple-300 mt-1.5">
               {overview?.validReferrals || 0}/{overview?.totalReferrals || 0}
             </div>
-            <span className="text-[10px] text-neutral-500 font-mono">Qualified VIP accounts</span>
+            <span className="text-[10px] text-neutral-500 font-mono">
+              Tickets: {overview?.activeTickets || 0}/{overview?.totalTickets || 0}
+            </span>
           </div>
         </div>
 
@@ -689,6 +834,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             { id: 'members', label: 'Member Management', count: overview?.totalRegisteredMembers || overview?.totalUsers, highlight: true },
             { id: 'recharges', label: 'Pending Recharge', count: overview?.pendingDeposits, isPendingHighlight: (overview?.pendingDeposits || 0) > 0 },
             { id: 'withdrawals', label: 'Withdrawal Approvals', count: overview?.pendingWithdrawals, isPendingHighlight: (overview?.pendingWithdrawals || 0) > 0 },
+            { id: 'etb_finance', label: 'ETB Finance & Settings', isEtbTab: true },
             { id: 'activity', label: 'Live Activity & Sync', count: (auditLogsList.length || overview?.recentAuditLogs?.length) || undefined, isLive: true },
             { id: 'referrals', label: 'Referral Compliance', count: overview?.totalReferrals },
             { id: 'tickets', label: 'Concert & Ticket Hub', count: overview?.totalTickets },
@@ -703,6 +849,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 setActiveTab(tab.id as any);
                 if (tab.id === 'backups') {
                   loadBackupsAndIntegrity();
+                } else if (tab.id === 'etb_finance' || tab.id === 'metrics') {
+                  loadEtbFinanceAndConfig();
                 }
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -711,11 +859,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                     ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20'
                     : tab.isPendingHighlight
                     ? 'bg-amber-400 text-black shadow-md shadow-amber-500/20 font-black'
+                    : (tab as any).isEtbTab
+                    ? 'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 shadow-md shadow-amber-500/20 font-black'
                     : tab.id === 'activity'
                     ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20 font-black'
                     : 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/20 border border-[#E5A93C]/40'
                   : tab.isPendingHighlight
                     ? 'bg-amber-950/40 text-amber-300 border border-amber-500/40 hover:bg-amber-900/60'
+                    : (tab as any).isEtbTab
+                    ? 'bg-amber-950/30 text-amber-300 border border-amber-500/35 hover:bg-amber-900/50'
                     : tab.highlight
                     ? 'bg-neutral-900 text-amber-300 border border-amber-500/30 hover:bg-neutral-850'
                     : tab.id === 'activity'
@@ -726,6 +878,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
               {tab.id === 'members' && <Users size={13} />}
               {tab.id === 'recharges' && <ArrowDownLeft size={13} />}
               {tab.id === 'withdrawals' && <Clock size={13} />}
+              {tab.id === 'etb_finance' && <Coins size={13} />}
               {tab.id === 'activity' && <Activity size={13} className={sseConnected ? 'text-emerald-400 animate-pulse' : ''} />}
               {tab.id === 'backups' && <Database size={13} />}
               <span>{tab.label}</span>
@@ -772,6 +925,366 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             onRefresh={loadDashboardData}
             onSetActionMsg={setActionMsg}
           />
+        )}
+
+        {/* TAB: SYSTEM B (ETB) FINANCIAL REPORT & DUAL-CURRENCY SETTINGS */}
+        {activeTab === 'etb_finance' && (
+          <div className="space-y-5 animate-in fade-in duration-150">
+            {/* Header Bar */}
+            <div className="p-5 rounded-3xl bg-gradient-to-r from-amber-950/35 via-[#11131a] to-[#11131a] border border-amber-500/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    <Coins size={20} />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-black text-white">System B • Ethiopian Birr (ETB) Financial Reports &amp; Rules</h2>
+                    <p className="text-xs text-neutral-400">
+                      Strictly isolated ETB treasury metrics, Commercial Bank of Ethiopia (CBE) ledger, and dual-currency threshold controls
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => loadEtbFinanceAndConfig()}
+                disabled={loadingEtbFinance}
+                className="px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-amber-500/30 text-xs font-bold text-amber-300 transition-colors flex items-center gap-2 self-start md:self-auto"
+              >
+                <RefreshCw size={13} className={loadingEtbFinance ? 'animate-spin' : ''} />
+                <span>{loadingEtbFinance ? 'Refreshing...' : 'Refresh ETB Report'}</span>
+              </button>
+            </div>
+
+            {/* Official CBE Receiving Bank + Core ETB Totals */}
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-3.5">
+              <div className="p-4 rounded-2xl bg-[#11131a] border border-amber-500/30 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-amber-300">
+                  <span>Official ETB Deposit Bank</span>
+                  <Building2 size={15} />
+                </div>
+                <div className="text-xs font-bold text-white">
+                  {etbReport?.cbeBankInfo?.bankName || 'Commercial Bank of Ethiopia (CBE)'}
+                </div>
+                <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 space-y-1 font-mono text-[11px]">
+                  <div className="flex justify-between">
+                    <span className="text-neutral-400">Acct #:</span>
+                    <span className="text-amber-300 font-bold">{etbReport?.cbeBankInfo?.accountNumber || '1000707299577'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-400">Holder:</span>
+                    <span className="text-white font-bold">{etbReport?.cbeBankInfo?.accountHolder || 'Riyad Adam'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-neutral-400">Min Deposit:</span>
+                    <span className="text-emerald-300 font-bold">{(etbReport?.config?.etbMinDeposit ?? currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-neutral-400">
+                  <span>Total ETB Treasury</span>
+                  <Coins size={15} className="text-amber-400" />
+                </div>
+                <div className="text-xl font-black text-amber-300 font-mono">
+                  {(etbReport?.totals.totalEtbAssets ?? overview?.totalEtbAssets ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                </div>
+                <div className="text-[11px] font-mono text-neutral-400 space-y-0.5">
+                  <div>Available: <strong className="text-emerald-300">{(etbReport?.totals.totalEtbAvailable ?? overview?.totalEtbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong></div>
+                  <div>Frozen: <strong className="text-blue-300">{(etbReport?.totals.totalEtbFrozen ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong></div>
+                  <div>Active ETB Holders: <strong className="text-white">{etbReport?.totals.activeEtbMembers ?? 0}</strong></div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-neutral-400">
+                  <span>CBE Deposits Summary</span>
+                  <ArrowDownLeft size={15} className="text-emerald-400" />
+                </div>
+                <div className="text-xl font-black text-emerald-400 font-mono">
+                  {(etbReport?.totals.approvedDepositsAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                </div>
+                <div className="text-[11px] font-mono text-neutral-400 space-y-0.5">
+                  <div>Approved: <strong className="text-white">{etbReport?.totals.approvedDepositsCount ?? 0} deposits</strong></div>
+                  <div>Pending Amount: <strong className="text-amber-300">{(etbReport?.totals.pendingDepositsAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong> ({etbReport?.totals.pendingDepositsCount ?? 0})</div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-neutral-400">
+                  <span>ETB Payouts &amp; Yields</span>
+                  <TrendingUp size={15} className="text-purple-400" />
+                </div>
+                <div className="text-xl font-black text-purple-300 font-mono">
+                  {(etbReport?.totals.approvedWithdrawalsAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                </div>
+                <div className="text-[11px] font-mono text-neutral-400 space-y-0.5">
+                  <div>Paid ({etbReport?.totals.approvedWithdrawalsCount ?? 0}): Bank {etbReport?.totals.bankWithdrawalsCount ?? 0} • USDT {etbReport?.totals.cryptoWithdrawalsCount ?? 0}</div>
+                  <div>Pending Payouts: <strong className="text-amber-300">{(etbReport?.totals.pendingWithdrawalsAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong> ({etbReport?.totals.pendingWithdrawalsCount ?? 0})</div>
+                  <div>VIP Yields: <strong className="text-emerald-300">{(etbReport?.totals.etbVipProfitsTotal ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong> | Team: {(etbReport?.totals.etbTeamCommissionsTotal ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</div>
+                </div>
+              </div>
+            </div>
+
+            {/* ETB VIP 1–5 Distribution */}
+            <div className="p-5 rounded-3xl bg-[#11131a] border border-neutral-800 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Award size={17} className="text-amber-400" />
+                  <h3 className="text-sm font-extrabold text-white">System B • ETB VIP Tier Distribution (Strict Non-Overlapping Ranges)</h3>
+                </div>
+                <span className="text-[11px] font-mono text-neutral-400">Daily compound credited strictly in ETB</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {[
+                  { key: 'vip1', title: 'ETB VIP 1', range: '2,000 – < 100,000 ETB', rate: '2.0% / day' },
+                  { key: 'vip2', title: 'ETB VIP 2', range: '100,000 – < 250,000 ETB', rate: '2.5% / day' },
+                  { key: 'vip3', title: 'ETB VIP 3', range: '250,000 – < 500,000 ETB', rate: '3.0% / day' },
+                  { key: 'vip4', title: 'ETB VIP 4', range: '500,000 – < 2,000,000 ETB', rate: '4.0% / day' },
+                  { key: 'vip5', title: 'ETB VIP 5', range: '2,000,000 – 5,000,000 ETB', rate: '5.0% / day' }
+                ].map((tier) => (
+                  <div key={tier.key} className="p-3.5 rounded-2xl bg-black/50 border border-neutral-800 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-amber-300">{tier.title}</span>
+                      <span className="text-[11px] font-mono font-bold text-emerald-400">{tier.rate}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-neutral-400">{tier.range}</div>
+                    <div className="text-lg font-black text-white pt-1">
+                      {etbReport?.etbVipDistribution?.[tier.key] ?? 0} <span className="text-[11px] font-normal text-neutral-500">members</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Dual-Currency Configuration Form */}
+            <form onSubmit={handleSaveCurrencyConfig} className="p-5 rounded-3xl bg-[#11131a] border border-neutral-800 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-neutral-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Sliders size={18} className="text-amber-400" />
+                  <div>
+                    <h3 className="text-sm font-extrabold text-white">Dual-Currency Financial Controls &amp; ETB Crypto Payout Option</h3>
+                    <p className="text-xs text-neutral-400">
+                      USD and ETB rules operate independently. Cross-currency auto-conversion and wallet transfers remain permanently disabled.
+                    </p>
+                  </div>
+                </div>
+                {currencyConfig?.updatedAt && (
+                  <span className="text-[11px] font-mono text-neutral-500">
+                    Updated: {new Date(currencyConfig.updatedAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* System B: ETB Controls */}
+                <div className="p-4 rounded-2xl bg-amber-950/15 border border-amber-500/30 space-y-3.5">
+                  <div className="text-xs font-black text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Coins size={14} />
+                    <span>System B • Ethiopian Birr (ETB) Settings</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Min CBE Deposit (ETB)</label>
+                      <input
+                        type="number"
+                        min="100"
+                        step="1"
+                        required
+                        value={configForm.etbMinDeposit}
+                        onChange={(e) => setConfigForm({ ...configForm, etbMinDeposit: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Min Withdrawal (ETB)</label>
+                      <input
+                        type="number"
+                        min="50"
+                        step="1"
+                        required
+                        value={configForm.etbMinWithdrawal}
+                        onChange={(e) => setConfigForm({ ...configForm, etbMinWithdrawal: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Withdrawal Fee (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.1"
+                        required
+                        value={configForm.etbWithdrawalFeePct}
+                        onChange={(e) => setConfigForm({ ...configForm, etbWithdrawalFeePct: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Admin-controlled ETB -> Crypto USDT payout toggle */}
+                  <div className="p-3.5 rounded-xl bg-black/50 border border-neutral-800 space-y-3">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={configForm.etbCryptoWithdrawEnabled}
+                        onChange={(e) => setConfigForm({ ...configForm, etbCryptoWithdrawEnabled: e.target.checked })}
+                        className="mt-0.5 rounded border-neutral-700 bg-neutral-900 text-amber-400 focus:ring-amber-400"
+                      />
+                      <div className="text-xs">
+                        <div className="font-bold text-white">Enable ETB Withdrawal via Crypto (USDT TRC20/BEP20)</div>
+                        <div className="text-[11px] text-neutral-400">
+                          When enabled, ETB members can request USDT payout calculated ONLY at payout time using the Admin-configured rate below.
+                        </div>
+                      </div>
+                    </label>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+                      <label className="text-neutral-300 font-semibold shrink-0">Admin ETB per 1 USDT Rate:</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        required
+                        value={configForm.etbToUsdRate}
+                        onChange={(e) => setConfigForm({ ...configForm, etbToUsdRate: e.target.value })}
+                        className="w-full sm:w-40 px-3 py-1.5 rounded-xl bg-black border border-neutral-800 text-amber-300 font-mono font-bold focus:outline-none focus:border-amber-400"
+                      />
+                      <span className="text-[11px] text-neutral-500 font-mono">
+                        1 USDT = {configForm.etbToUsdRate || '125'} ETB
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* System A: USD Controls */}
+                <div className="p-4 rounded-2xl bg-emerald-950/15 border border-emerald-500/30 space-y-3.5">
+                  <div className="text-xs font-black text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <DollarSign size={14} />
+                    <span>System A • USD (USDT) Settings</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Min Deposit ($ USDT)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        required
+                        value={configForm.usdMinDeposit}
+                        onChange={(e) => setConfigForm({ ...configForm, usdMinDeposit: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Min Withdrawal ($ USDT)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        required
+                        value={configForm.usdMinWithdrawal}
+                        onChange={(e) => setConfigForm({ ...configForm, usdMinWithdrawal: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-neutral-300 font-semibold block mb-1">Withdrawal Fee (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.1"
+                        required
+                        value={configForm.usdWithdrawalFeePct}
+                        onChange={(e) => setConfigForm({ ...configForm, usdWithdrawalFeePct: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-black border border-neutral-800 text-white font-mono focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-black/50 border border-neutral-800 text-[11px] text-neutral-400 space-y-1">
+                    <div className="font-bold text-emerald-300">Strict Currency Isolation Policy Enforced</div>
+                    <p>
+                      USD accounts earn compound income solely in USD (VIP 1–6: 1.9%–6.0%). ETB accounts earn compound income solely in ETB (VIP 1–5: 2.0%–5.0%). Balances, VIP upgrades, and team commissions never mix across wallets.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingConfig}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50"
+                >
+                  {savingConfig ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+                  <span>{savingConfig ? 'Saving Settings...' : 'Save Dual-Currency Settings'}</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Recent ETB Deposits & Withdrawals */}
+            {etbReport && (etbReport.recentEtbDeposits.length > 0 || etbReport.recentEtbWithdrawals.length > 0) && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-3">
+                  <h4 className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">Recent ETB CBE Deposits</h4>
+                  {etbReport.recentEtbDeposits.length === 0 ? (
+                    <div className="text-xs text-neutral-500 py-4 text-center">No ETB deposits submitted yet.</div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {etbReport.recentEtbDeposits.slice(0, 10).map((d) => (
+                        <div key={d.id} className="p-3 rounded-xl bg-black/50 border border-neutral-850 flex items-center justify-between text-xs">
+                          <div>
+                            <div className="font-bold text-white">{d.username}</div>
+                            <div className="text-[11px] font-mono text-neutral-400">Ref: {d.referenceNumber || d.txHash || 'N/A'}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-mono font-bold text-amber-300">{d.amount.toLocaleString()} ETB</div>
+                            <div className={`text-[10px] font-bold ${
+                              d.status === 'Approved' ? 'text-emerald-400' : d.status === 'Rejected' ? 'text-red-400' : 'text-amber-400'
+                            }`}>{d.status}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-3">
+                  <h4 className="text-xs font-extrabold text-purple-300 uppercase tracking-wider">Recent ETB Withdrawals</h4>
+                  {etbReport.recentEtbWithdrawals.length === 0 ? (
+                    <div className="text-xs text-neutral-500 py-4 text-center">No ETB withdrawal requests yet.</div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                      {etbReport.recentEtbWithdrawals.slice(0, 10).map((w) => (
+                        <div key={w.id} className="p-3 rounded-xl bg-black/50 border border-neutral-850 flex items-center justify-between text-xs">
+                          <div>
+                            <div className="font-bold text-white">{w.username}</div>
+                            <div className="text-[11px] font-mono text-neutral-400">
+                              {w.payoutMethod === 'CRYPTO'
+                                ? `USDT (${w.network}) • $${(w.usdEquivalentAmount || 0).toFixed(2)}`
+                                : `${w.bankName || 'Ethiopian Bank'} • ${w.accountNumber || ''}`}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-mono font-bold text-white">{w.amount.toLocaleString()} ETB</div>
+                            <div className={`text-[10px] font-bold ${
+                              w.status === 'Approved' || w.status === 'Completed' ? 'text-emerald-400' : w.status === 'Rejected' ? 'text-red-400' : 'text-amber-400'
+                            }`}>{w.status}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {/* TAB: LIVE ACTIVITY STREAM & AUDIT TRAIL */}
@@ -1221,36 +1734,61 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
 
         {/* TAB 6: VIP ENGINE METRICS */}
         {activeTab === 'metrics' && (
-          <div className="p-5 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-4">
+          <div className="p-5 rounded-2xl bg-[#11131a] border border-neutral-800 space-y-5">
             <div>
-              <h2 className="text-base font-extrabold text-white">VIP Financial Engine Specifications</h2>
-              <p className="text-xs text-neutral-400">System parameters and security protocols</p>
+              <h2 className="text-base font-extrabold text-white">Dual-Currency VIP Financial Engine Specifications</h2>
+              <p className="text-xs text-neutral-400">Independent System A (USD) &amp; System B (ETB) parameters and security protocols</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Daily VIP Schedule</div>
-                <div className="text-white font-bold">00:00:00 UTC Auto-Calculation</div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              {/* System A USD */}
+              <div className="p-4 rounded-2xl bg-emerald-950/10 border border-emerald-500/25 space-y-3">
+                <div className="font-black text-emerald-300 uppercase tracking-wider">System A • USD (USDT) Engine</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">USD VIP Ranges</div>
+                    <div className="text-white font-bold mt-0.5">VIP 1–6 ($10 – $500,000) • 1.9%–6.0%</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">Min USD Recharge</div>
+                    <div className="text-white font-bold mt-0.5">${currencyConfig?.usdMinDeposit ?? overview?.currencyConfig?.usdMinDeposit ?? 10} USDT (TRC20 / BEP20)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">Min USD Withdrawal</div>
+                    <div className="text-white font-bold mt-0.5">${currencyConfig?.usdMinWithdrawal ?? overview?.currencyConfig?.usdMinWithdrawal ?? 6} USDT ({(((currencyConfig?.usdWithdrawalFeeRate ?? overview?.currencyConfig?.usdWithdrawalFeeRate ?? 0.05)) * 100).toFixed(1)}% Fee)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">USD Profit Schedule</div>
+                    <div className="text-white font-bold mt-0.5">00:00:00 UTC Daily Compound</div>
+                  </div>
+                </div>
               </div>
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Ticket Unfreeze Period</div>
-                <div className="text-white font-bold">180s (3 Minutes) Principal + Yield Return</div>
-              </div>
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Minimum Active Yield Threshold</div>
-                <div className="text-white font-bold">$10 USDT Total Assets</div>
-              </div>
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Minimum Withdrawal Limit</div>
-                <div className="text-white font-bold">$6 USDT (TRC20 / BEP20)</div>
-              </div>
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Minimum Recharge Limit</div>
-                <div className="text-white font-bold">$10 USDT (Crypto Only)</div>
-              </div>
-              <div className="p-4 rounded-xl bg-black/50 border border-neutral-850 space-y-1">
-                <div className="text-neutral-400 font-medium">Official Payment Method</div>
-                <div className="text-white font-bold">USDT (TRC20 & BEP20 Crypto)</div>
+
+              {/* System B ETB */}
+              <div className="p-4 rounded-2xl bg-amber-950/10 border border-amber-500/25 space-y-3">
+                <div className="font-black text-amber-300 uppercase tracking-wider">System B • Ethiopian Birr (ETB) Engine</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">ETB VIP Ranges</div>
+                    <div className="text-white font-bold mt-0.5">VIP 1–5 (2,000 – 5,000,000 ETB) • 2%–5%</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">Min CBE Deposit</div>
+                    <div className="text-white font-bold mt-0.5">{(currencyConfig?.etbMinDeposit ?? overview?.currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB (CBE 1000707299577)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">Min ETB Withdrawal</div>
+                    <div className="text-white font-bold mt-0.5">{(currencyConfig?.etbMinWithdrawal ?? overview?.currencyConfig?.etbMinWithdrawal ?? 500).toLocaleString()} ETB ({(((currencyConfig?.etbWithdrawalFeeRate ?? overview?.currencyConfig?.etbWithdrawalFeeRate ?? 0.05)) * 100).toFixed(1)}% Fee)</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
+                    <div className="text-neutral-400">ETB Crypto USDT Payout</div>
+                    <div className="text-white font-bold mt-0.5">
+                      {(currencyConfig?.etbCryptoWithdrawEnabled ?? overview?.currencyConfig?.etbCryptoWithdrawEnabled)
+                        ? `Enabled @ ${(currencyConfig?.etbToUsdRate ?? overview?.currencyConfig?.etbToUsdRate ?? 125)} ETB/USDT`
+                        : 'Disabled (Local Bank Only)'}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1326,41 +1864,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 {/* Audit Stats Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
-                    <div className="text-[11px] text-neutral-400 font-medium">Total Balance</div>
-                    <div className="text-sm font-black text-emerald-400 mt-1">${integrityReport.stats.totalAvailableBalance.toFixed(2)}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono">Liquid funds</div>
+                    <div className="text-[11px] text-neutral-400 font-medium">USD Liquid Balance</div>
+                    <div className="text-sm font-black text-emerald-400 mt-1">${(integrityReport.totalBalances || 0).toFixed(2)}</div>
+                    <div className="text-[10px] text-neutral-500 font-mono">Frozen: ${(integrityReport.totalFrozen || 0).toFixed(2)}</div>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
-                    <div className="text-[11px] text-neutral-400 font-medium">Frozen Assets</div>
-                    <div className="text-sm font-black text-blue-400 mt-1">${integrityReport.stats.totalFrozenBalance.toFixed(2)}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono">In tickets/withdrawals</div>
+                    <div className="text-[11px] text-neutral-400 font-medium">ETB Liquid Balance</div>
+                    <div className="text-sm font-black text-amber-300 mt-1">{(integrityReport.totalEtbBalances || 0).toLocaleString()} ETB</div>
+                    <div className="text-[10px] text-neutral-500 font-mono">Frozen: {(integrityReport.totalEtbFrozen || 0).toLocaleString()} ETB</div>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
                     <div className="text-[11px] text-neutral-400 font-medium">Transactions</div>
-                    <div className="text-sm font-black text-white mt-1">{integrityReport.stats.transactionsCount}</div>
+                    <div className="text-sm font-black text-white mt-1">{integrityReport.transactionCount}</div>
                     <div className="text-[10px] text-neutral-500 font-mono">Immutable logs</div>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
                     <div className="text-[11px] text-neutral-400 font-medium">Ticket Orders</div>
-                    <div className="text-sm font-black text-white mt-1">{integrityReport.stats.purchasesCount}</div>
-                    <div className="text-[10px] text-neutral-500 font-mono">Active & completed</div>
+                    <div className="text-sm font-black text-white mt-1">{integrityReport.purchaseCount}</div>
+                    <div className="text-[10px] text-neutral-500 font-mono">Active &amp; completed</div>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
-                    <div className="text-[11px] text-neutral-400 font-medium">Withdrawals</div>
-                    <div className="text-sm font-black text-white mt-1">{integrityReport.stats.withdrawalsCount}</div>
+                    <div className="text-[11px] text-neutral-400 font-medium">Withdrawals / Deposits</div>
+                    <div className="text-sm font-black text-white mt-1">{integrityReport.withdrawalCount} / {integrityReport.depositCount}</div>
                     <div className="text-[10px] text-neutral-500 font-mono">Audited records</div>
                   </div>
 
                   <div className="p-3 rounded-2xl bg-neutral-900/60 border border-neutral-850">
-                    <div className="text-[11px] text-neutral-400 font-medium">SHA-256 Checksum</div>
-                    <div className="text-xs font-mono font-bold text-neutral-300 truncate mt-1" title={integrityReport.checksum}>
-                      {integrityReport.checksum.slice(0, 10)}...
-                    </div>
-                    <div className="text-[10px] text-neutral-500 font-mono">Verified integrity</div>
+                    <div className="text-[11px] text-neutral-400 font-medium">Stored Snapshots</div>
+                    <div className="text-sm font-black text-white mt-1">{integrityReport.backupCount}</div>
+                    <div className="text-[10px] text-neutral-500 font-mono">{integrityReport.totalUsers} total users</div>
                   </div>
                 </div>
 
@@ -1458,7 +1994,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                             className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold font-mono uppercase ${
                               b.type === 'manual'
                                 ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
-                                : b.type === 'pre-restore'
+                                : b.type === 'pre_restore_safety' || b.type === 'pre_migration'
                                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                                 : 'bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30'
                             }`}
@@ -1466,18 +2002,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                             {b.type}
                           </span>
                           <span className="text-[11px] text-neutral-400 font-mono">
-                            {(b.sizeBytes / 1024).toFixed(1)} KB
+                            {((b.fileSizeBytes || 0) / 1024).toFixed(1)} KB
                           </span>
                         </div>
 
                         <div className="text-neutral-300 font-medium text-[11px]">{b.reason}</div>
 
                         <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-500 font-mono">
-                          <span>Users: {b.recordCounts.users}</span>
-                          <span>Txns: {b.recordCounts.transactions}</span>
-                          <span>Purchases: {b.recordCounts.purchases}</span>
-                          <span>Withdrawals: {b.recordCounts.withdrawals}</span>
-                          <span>Checksum: {b.checksum.slice(0, 8)}...</span>
+                          <span>Users: {b.metadata?.totalUsers ?? 0}</span>
+                          <span>Txns: {b.metadata?.totalTransactions ?? 0}</span>
+                          <span>Purchases: {b.metadata?.totalPurchases ?? 0}</span>
+                          <span>Withdrawals: {b.metadata?.totalWithdrawals ?? 0}</span>
+                          <span>Checksum: {(b.checksum || '').slice(0, 8)}...</span>
                           <span>Created: {new Date(b.createdAt).toLocaleString()}</span>
                         </div>
                       </div>

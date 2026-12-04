@@ -284,9 +284,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Center: Running Marquee Text running continuously */}
         <div className="flex-1 overflow-hidden mx-2.5 relative">
           <div className="whitespace-nowrap text-xs text-neutral-200 font-medium inline-block animate-marquee">
-            📢 {notices[0]?.title || 'USDT TRC20 & BEP20 Official Crypto Recharge Active'} •
-            🌟 Exclusive VIP Income: Earn 1.9% to 6.0% Daily Compound Yield Exclusively via Grab •
-            💳 Instant Crypto Withdrawals (5% Fee) • 24/7 VIP Support • Reset at 00:00 UTC
+            📢 {notices[0]?.title || 'USD (USDT TRC20/BEP20) & Ethiopian Birr (ETB CBE) Systems Active'} •
+            🌟 Independent VIP Income: Earn 1.9%–6.0% Daily USD or 2.0%–5.0% Daily ETB via Grab •
+            💳 Fast Verified Withdrawals • 24/7 VIP Support • Reset at 00:00 UTC
           </div>
         </div>
 
@@ -458,10 +458,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800 space-y-1">
                 <span className="font-bold text-[#E5A93C] flex items-center gap-1">
-                  <Gift size={13} /> Member Income Rules:
+                  <Gift size={13} /> Dual-Currency Member Income Rules:
                 </span>
                 <p className="text-[11px] text-neutral-400">
-                  Ticket purchase is closed. The only way to earn member income is through the <strong>Grab</strong> feature. Maintain account balance at or above $10.00 USDT to generate daily VIP dividends.
+                  Ticket purchase is closed. The only way to earn daily VIP compound income is through the <strong>Grab</strong> feature. Maintain at least <strong>$10.00 USDT</strong> for USD VIP dividends or <strong>2,000 ETB</strong> for ETB VIP dividends. USD and ETB accounts operate completely independently.
                 </p>
               </div>
             </div>

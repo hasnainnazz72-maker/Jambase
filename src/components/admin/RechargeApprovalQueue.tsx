@@ -37,6 +37,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   onSetActionMsg
 }) => {
   const [filterStatus, setFilterStatus] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
+  const [filterCurrency, setFilterCurrency] = useState<'ALL' | 'USD' | 'ETB'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -47,8 +48,14 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
 
   // Reject Modal state
   const [selectedForRejection, setSelectedForRejection] = useState<DepositRequest | null>(null);
-  const [rejectReason, setRejectReason] = useState('Payment verification unconfirmed / Invalid TXID or UID');
+  const [rejectReason, setRejectReason] = useState('Payment verification unconfirmed / Invalid TXID or Reference');
   const [rejectNotes, setRejectNotes] = useState('');
+
+  const isEtbDeposit = (dep: DepositRequest) => dep.currency === 'ETB';
+  const formatDepositAmt = (amt: number, dep: DepositRequest) =>
+    isEtbDeposit(dep)
+      ? `${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
+      : `$${amt.toFixed(2)} USDT`;
 
   const handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -63,8 +70,10 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
     setProcessingAction(true);
     try {
       await api.processDeposit(selectedForApproval.id, 'Approve', undefined, approvalNotes);
+      const formattedAmt = formatDepositAmt(selectedForApproval.amount, selectedForApproval);
+      const walletLabel = isEtbDeposit(selectedForApproval) ? 'ETB wallet' : 'USD wallet';
       onSetActionMsg({
-        text: `✓ Recharge request #${selectedForApproval.id} for $${selectedForApproval.amount.toFixed(2)} USDT has been APPROVED and credited to ${selectedForApproval.username}'s available balance!`
+        text: `✓ Recharge request #${selectedForApproval.id} for ${formattedAmt} has been APPROVED and credited to ${selectedForApproval.username}'s ${walletLabel}!`
       });
       setSelectedForApproval(null);
       setApprovalNotes('');
@@ -86,7 +95,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
         text: `Recharge request #${selectedForRejection.id} has been REJECTED. Balance was not credited.`
       });
       setSelectedForRejection(null);
-      setRejectReason('Payment verification unconfirmed / Invalid TXID or UID');
+      setRejectReason('Payment verification unconfirmed / Invalid TXID or Reference');
       setRejectNotes('');
       onRefresh();
       setTimeout(() => onSetActionMsg(null), 4000);
@@ -99,6 +108,11 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
 
   // Filter and search logic
   const filteredDeposits = deposits.filter((dep) => {
+    const depCurrency = dep.currency === 'ETB' ? 'ETB' : 'USD';
+    if (filterCurrency !== 'ALL' && depCurrency !== filterCurrency) {
+      return false;
+    }
+
     // Status filter
     if (filterStatus !== 'All') {
       if (filterStatus === 'Approved') {
@@ -115,8 +129,8 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
       const matchUser = dep.username.toLowerCase().includes(q);
       const matchUserId = dep.userId?.toLowerCase().includes(q);
       const matchAddress = dep.walletAddress?.toLowerCase().includes(q);
-      const matchTx = (dep.txHash || dep.txUid || '')?.toLowerCase().includes(q);
-      const matchNetwork = dep.network?.toLowerCase().includes(q);
+      const matchTx = (dep.referenceNumber || dep.txHash || dep.txUid || '')?.toLowerCase().includes(q);
+      const matchNetwork = (dep.network || dep.bankName || '')?.toLowerCase().includes(q);
       return matchId || matchUser || matchUserId || matchAddress || matchTx || matchNetwork;
     }
 
@@ -126,6 +140,8 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   const pendingCount = deposits.filter((d) => d.status === 'Pending').length;
   const approvedCount = deposits.filter((d) => d.status === 'Approved' || d.status === 'Completed').length;
   const rejectedCount = deposits.filter((d) => d.status === 'Rejected').length;
+  const etbPendingCount = deposits.filter((d) => d.currency === 'ETB' && d.status === 'Pending').length;
+  const usdPendingCount = deposits.filter((d) => d.currency !== 'ETB' && d.status === 'Pending').length;
 
   return (
     <div className="space-y-4">
@@ -220,36 +236,62 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-          {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setFilterStatus(st)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all shrink-0 ${
-                filterStatus === st
-                  ? st === 'Pending'
-                    ? 'bg-amber-400 text-black shadow-md shadow-amber-500/20'
-                    : st === 'Approved'
-                    ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/20'
-                    : st === 'Rejected'
-                    ? 'bg-red-500 text-white shadow-md shadow-red-500/20'
-                    : 'bg-white text-black'
-                  : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-              }`}
-            >
-              {st === 'Pending' ? `Pending (${pendingCount})` : st}
-            </button>
-          ))}
+      <div className="flex flex-col lg:flex-row items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex items-center gap-1 bg-neutral-900/90 border border-neutral-800 p-1 rounded-xl">
+            {([
+              { id: 'ALL', label: 'All Currencies' },
+              { id: 'USD', label: `USD (${usdPendingCount})` },
+              { id: 'ETB', label: `ETB CBE (${etbPendingCount})` }
+            ] as const).map((cur) => (
+              <button
+                key={cur.id}
+                onClick={() => setFilterCurrency(cur.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all ${
+                  filterCurrency === cur.id
+                    ? cur.id === 'ETB'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : cur.id === 'USD'
+                      ? 'bg-blue-500 text-white'
+                      : 'bg-[#E5A93C] text-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {cur.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((st) => (
+              <button
+                key={st}
+                onClick={() => setFilterStatus(st)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all shrink-0 ${
+                  filterStatus === st
+                    ? st === 'Pending'
+                      ? 'bg-amber-400 text-black shadow-md shadow-amber-500/20'
+                      : st === 'Approved'
+                      ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/20'
+                      : st === 'Rejected'
+                      ? 'bg-red-500 text-white shadow-md shadow-red-500/20'
+                      : 'bg-white text-black'
+                    : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
+                }`}
+              >
+                {st === 'Pending' ? `Pending (${pendingCount})` : st}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full lg:w-72">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Member, ID, TXID / UID..."
+            placeholder="Search Member, ID, CBE Ref / TXID..."
             className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#E5A93C]"
           />
           {searchQuery && (
@@ -331,13 +373,19 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                   </div>
 
                   <div className="text-right">
+                    <div className="flex items-center justify-end gap-1.5 mb-0.5">
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-black rounded-md border ${
+                          isEtbDeposit(dep)
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                        }`}
+                      >
+                        {isEtbDeposit(dep) ? 'ETB • CBE BANK' : (dep.network ? `USD (${dep.network})` : (dep.bankName || 'USD • USDT'))}
+                      </span>
+                    </div>
                     <span className="text-lg font-black text-white font-mono block">
-                      ${dep.amount.toFixed(2)} <span className="text-xs text-neutral-400">USDT</span>
-                    </span>
-                    <span
-                      className="inline-block px-2 py-0.2 text-[10px] font-extrabold rounded-md mt-0.5 bg-blue-500/15 text-blue-300 border border-blue-500/30"
-                    >
-                      {dep.bankName || 'USDT'}
+                      {formatDepositAmt(dep.amount, dep)}
                     </span>
                   </div>
                 </div>
@@ -351,8 +399,10 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                       <span className="text-[10px] font-mono text-neutral-400">({dep.userId})</span>
                     </div>
                     <div className="text-[11px] font-mono">
-                      <span className="text-neutral-400">Available: </span>
-                      <strong className="text-[#E5A93C]">${(dep.currentUserBalance ?? 0).toFixed(2)} USDT</strong>
+                      <span className="text-neutral-400">{isEtbDeposit(dep) ? 'ETB Avail: ' : 'USD Avail: '}</span>
+                      <strong className={isEtbDeposit(dep) ? 'text-emerald-400' : 'text-[#E5A93C]'}>
+                        {formatDepositAmt(dep.currentUserBalance ?? 0, dep)}
+                      </strong>
                     </div>
                   </div>
 
@@ -374,14 +424,34 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                   )}
                 </div>
 
-                {/* Payment Method & Bank Transfer Details */}
+                {/* Payment Method & Bank / Crypto Transfer Details */}
                 <div className="p-3 rounded-xl bg-neutral-950/80 border border-neutral-800/80 space-y-2.5 text-xs">
+                  {isEtbDeposit(dep) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] pb-2 border-b border-neutral-900">
+                      <div>
+                        <span className="text-neutral-500">Bank: </span>
+                        <strong className="text-emerald-300">{dep.bankName || 'Commercial Bank of Ethiopia (CBE)'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500">Recipient: </span>
+                        <strong className="text-white">{dep.accountHolder || 'Riyad Adam'}</strong>
+                        {dep.accountNumber && <span className="font-mono text-neutral-400 ml-1">({dep.accountNumber})</span>}
+                      </div>
+                      {dep.depositDate && (
+                        <div className="sm:col-span-2">
+                          <span className="text-neutral-500">Submitted Deposit Date: </span>
+                          <strong className="text-amber-300 font-mono">{dep.depositDate}</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* TRANSACTION REFERENCE NUMBER */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-neutral-400 font-bold flex items-center gap-1 text-amber-300">
                         <Hash size={12} />
-                        <span>Transaction Reference Number:</span>
+                        <span>{isEtbDeposit(dep) ? 'CBE Reference / Transaction ID:' : 'Transaction Reference / TXID:'}</span>
                       </span>
                       <button
                         onClick={() => handleCopy(dep.referenceNumber || txDisplay, `tx-${dep.id}`)}
@@ -428,7 +498,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                     </div>
                     <p className="text-[11px] text-neutral-400">
                       Approved by <strong className="text-neutral-200">{dep.approvedBy || 'Admin'}</strong> on{' '}
-                      {dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'Recent'}. Amount +${dep.amount.toFixed(2)} USDT added to Available Balance.
+                      {dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'Recent'}. Amount +{formatDepositAmt(dep.amount, dep)} added to {isEtbDeposit(dep) ? 'ETB Wallet Balance' : 'USD Wallet Balance'}.
                     </p>
                   </div>
                 )}
@@ -496,11 +566,20 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
-                <span className="text-neutral-400 font-sans">Deposit Bank:</span>
+                <span className="text-neutral-400 font-sans">Currency & Channel:</span>
                 <span className="px-2 py-0.5 rounded bg-[#DC2626]/20 text-[#FDE047] font-bold border border-[#DC2626]/30">
-                  {selectedForApproval.bankName || 'Commercial Bank of Ethiopia (CBE)'}
+                  {isEtbDeposit(selectedForApproval)
+                    ? `ETB — ${selectedForApproval.bankName || 'Commercial Bank of Ethiopia (CBE)'}`
+                    : `USD — ${selectedForApproval.network || selectedForApproval.bankName || 'USDT'}`}
                 </span>
               </div>
+
+              {selectedForApproval.depositDate && (
+                <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
+                  <span className="text-neutral-400 font-sans">Deposit Date:</span>
+                  <span className="text-amber-300 font-bold">{selectedForApproval.depositDate}</span>
+                </div>
+              )}
 
               <div className="space-y-1 pb-2 border-b border-neutral-850">
                 <span className="text-neutral-400 font-sans block">Submitted Reference Number:</span>
@@ -529,8 +608,8 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
 
               <div className="flex justify-between items-center pt-1">
                 <span className="font-bold text-neutral-300 font-sans">AMOUNT TO CREDIT:</span>
-                <span className="font-mono font-black text-[#E5A93C] text-lg">
-                  +${selectedForApproval.amount.toFixed(2)} USDT
+                <span className={`font-mono font-black text-lg ${isEtbDeposit(selectedForApproval) ? 'text-emerald-400' : 'text-[#E5A93C]'}`}>
+                  +{formatDepositAmt(selectedForApproval.amount, selectedForApproval)}
                 </span>
               </div>
             </div>
@@ -538,7 +617,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
             <div className="p-3 rounded-2xl bg-[#DC2626]/10 border border-[#DC2626]/30 text-xs text-neutral-300 flex items-start gap-2">
               <Info size={15} className="text-[#E5A93C] shrink-0 mt-0.5" />
               <span>
-                Approving will immediately credit <strong className="text-white">+${selectedForApproval.amount.toFixed(2)} USDT</strong> into {selectedForApproval.username}&apos;s Available Balance for trading and ticket purchases.
+                Approving will immediately credit <strong className="text-white">+{formatDepositAmt(selectedForApproval.amount, selectedForApproval)}</strong> into {selectedForApproval.username}&apos;s strict {isEtbDeposit(selectedForApproval) ? 'ETB wallet' : 'USD wallet'}.
               </span>
             </div>
 
@@ -548,7 +627,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                 type="text"
                 value={approvalNotes}
                 onChange={(e) => setApprovalNotes(e.target.value)}
-                placeholder="e.g. Verified blockchain transaction hash on explorer"
+                placeholder="e.g. Verified CBE transfer slip or blockchain TXID"
                 className="w-full px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-800 text-xs text-white focus:outline-none focus:border-[#E5A93C]"
               />
             </div>
@@ -615,7 +694,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-neutral-400">Amount:</span>
-                <span className="font-mono text-white font-bold">${selectedForRejection.amount.toFixed(2)} USDT</span>
+                <span className="font-mono text-white font-bold">{formatDepositAmt(selectedForRejection.amount, selectedForRejection)}</span>
               </div>
               <div className="space-y-1 pt-1 border-t border-neutral-850">
                 <span className="text-neutral-400">Submitted Reference:</span>

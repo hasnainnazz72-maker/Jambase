@@ -7,13 +7,15 @@ import {
   Clock,
   UserPlus,
   CircleDot,
-  Globe
+  Globe,
+  TrendingUp
 } from 'lucide-react';
-import { User, VIPTier, PlatformNotice } from '../../types';
+import { User, VIPTier, PlatformNotice, CurrencyCode } from '../../types';
 import { api, TeamResponse, FinanceResponse, IncomeResponse } from '../../services/api';
-import { VIP_TIERS } from '../../data/seedData';
+import { VIP_TIERS, ETB_VIP_TIERS } from '../../data/seedData';
 import { TeamReportModal } from '../mine/TeamReportModal';
 import { TransactionHistoryModal } from '../mine/TransactionHistoryModal';
+import { IncomeHistoryModal } from '../mine/IncomeHistoryModal';
 import { SupportModal } from '../mine/SupportModals';
 import { WelfareCenterModal } from '../mine/WelfareCenterModal';
 import { MembershipLevelModal } from '../mine/MembershipLevelModal';
@@ -29,7 +31,9 @@ interface MineViewProps {
   financeData: FinanceResponse | null;
   incomeData: IncomeResponse | null;
   vipTiers: VIPTier[];
+  etbVipTiers?: VIPTier[];
   notices: PlatformNotice[];
+  onSwitchCurrency?: (currency: CurrencyCode) => void;
   onRefresh: () => void;
   onNavigateTab: (tab: any) => void;
   onOpenAuthModal?: (mode?: 'login' | 'register') => void;
@@ -42,7 +46,9 @@ export const MineView: React.FC<MineViewProps> = ({
   financeData,
   incomeData,
   vipTiers = VIP_TIERS,
+  etbVipTiers = ETB_VIP_TIERS,
   notices,
+  onSwitchCurrency,
   onRefresh,
   onNavigateTab,
   onOpenAuthModal,
@@ -54,6 +60,7 @@ export const MineView: React.FC<MineViewProps> = ({
   const [showWelfareModal, setShowWelfareModal] = useState(false);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [showAccountChangeModal, setShowAccountChangeModal] = useState(false);
+  const [showIncomeHistoryModal, setShowIncomeHistoryModal] = useState(false);
   const [showCompanyModal, setShowCompanyModal] = useState(false);
   const [showCustomerServiceModal, setShowCustomerServiceModal] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
@@ -61,27 +68,36 @@ export const MineView: React.FC<MineViewProps> = ({
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showLanguageModal, setShowLanguageModal] = useState(false);
 
-  const activeTiers = (vipTiers && vipTiers.length > 0) ? vipTiers : VIP_TIERS;
-  const currentLevel = user?.vipLevel || 1;
-  const currentTier = activeTiers.find(t => t.level === currentLevel) || activeTiers[0] || VIP_TIERS[0];
+  const isEtb = user?.activeCurrency === 'ETB';
+  const activeTiers = isEtb
+    ? (etbVipTiers && etbVipTiers.length > 0 ? etbVipTiers : ETB_VIP_TIERS)
+    : (vipTiers && vipTiers.length > 0 ? vipTiers : VIP_TIERS);
+  const currentLevel = isEtb ? (user?.etbVipLevel || 1) : (user?.vipLevel || 1);
+  const currentTier = activeTiers.find(t => t.level === currentLevel) || activeTiers[0];
   const validCount = user?.validDirectMembersCount || 0;
-  const requiredCount = currentTier?.minDirectMembers ?? 3;
+  const requiredCount = currentTier?.minDirectMembers ?? 0;
 
-  // Personal income (total accumulated earnings from tickets + checkin)
-  const personalIncome = (user?.totalEarnedIncome || 0).toFixed(2);
-  // Available Balance (ready for withdrawal / ticket buy)
-  const availableBalance = (user?.balance || 0).toFixed(2);
+  const usdBal = user?.usdBalance ?? 0;
+  const usdTotal = user?.usdTotalAssets ?? (usdBal + (user?.usdFrozenBalance ?? 0));
+  const etbBal = user?.etbBalance ?? 0;
+  const etbTotal = user?.etbTotalAssets ?? (etbBal + (user?.etbFrozenBalance ?? 0));
+
+  const primaryBalance = isEtb ? etbBal : usdBal;
+  const primaryAssets = isEtb ? etbTotal : usdTotal;
+  const secondaryBalance = isEtb ? usdBal : etbBal;
 
   return (
     <div id="mine-view-container" className="pb-28 space-y-4 pt-1 font-sans">
-      {/* 1. TOP BAR: VIP Level & Invite progress + Avatar (Clean without JamBase brand logo) */}
+      {/* 1. TOP BAR: VIP Level & Invite progress + Avatar */}
       <div className="flex items-center justify-between px-1 py-1">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-black text-white tracking-wide">
-            VIP {currentLevel}
+          <span className={`text-sm font-black tracking-wide ${isEtb ? 'text-emerald-300' : 'text-white'}`}>
+            {isEtb ? `ETB VIP ${currentLevel}` : `VIP ${currentLevel}`}
           </span>
           <span className="text-xs text-neutral-400 font-medium">
-            Next level: {validCount}/{requiredCount} (Invite friends)
+            {isEtb
+              ? `Daily Rate: ${(currentTier.dailyRate * 100).toFixed(1)}% ETB`
+              : `Next level: ${validCount}/${requiredCount} (Invite friends)`}
           </span>
         </div>
 
@@ -99,36 +115,76 @@ export const MineView: React.FC<MineViewProps> = ({
         </div>
       </div>
 
-      {/* 2. STATS SECTION: Available Balance & Total Assets */}
-      <div className="grid grid-cols-2 gap-3 py-3 px-1">
-        {/* Left: Available Balance */}
+      {/* Independent Currency Workspace Toggle */}
+      {onSwitchCurrency && (
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#111317] border border-neutral-800 text-xs font-black">
+          <button
+            type="button"
+            id="mine-currency-usd-btn"
+            onClick={() => onSwitchCurrency('USD')}
+            className={`py-2 rounded-xl transition-all ${
+              !isEtb ? 'bg-[#DC2626] text-white' : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            USD System (VIP {user?.vipLevel || 1})
+          </button>
+          <button
+            type="button"
+            id="mine-currency-etb-btn"
+            onClick={() => onSwitchCurrency('ETB')}
+            className={`py-2 rounded-xl transition-all ${
+              isEtb ? 'bg-emerald-600 text-white' : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            ETB System (ETB VIP {user?.etbVipLevel || 1})
+          </button>
+        </div>
+      )}
+
+      {/* 2. STATS SECTION: Available Balance & Total Assets for Active Workspace */}
+      <div className="grid grid-cols-2 gap-3 py-1 px-1">
         <div className="p-3.5 rounded-2xl bg-[#111317] border border-neutral-800 text-center">
-          <div className="text-xl font-black text-[#E5A93C] tracking-tight">
-            ${(user?.balance ?? user?.usdBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <div className={`text-xl font-black tracking-tight ${isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'}`}>
+            {!isEtb && '$'}
+            {primaryBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {isEtb && <span className="text-xs ml-1">ETB</span>}
           </div>
           <div className="text-[11px] text-neutral-300 font-semibold mt-0.5">
-            Available Balance
+            Available {isEtb ? 'ETB' : 'USD'} Balance
           </div>
           <span className="text-[9px] text-neutral-400 block mt-0.5">
-            USDT (TRC20 / BEP20)
+            {isEtb ? 'CBE & Local Ethiopian Bank' : 'USDT (TRC20 / BEP20)'}
           </span>
         </div>
 
-        {/* Right: Total Assets */}
         <div className="p-3.5 rounded-2xl bg-[#111317] border border-neutral-800 text-center">
           <div className="text-xl font-black text-green-400 tracking-tight">
-            ${(user?.totalAssets ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {!isEtb && '$'}
+            {primaryAssets.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {isEtb && <span className="text-xs ml-1">ETB</span>}
           </div>
           <div className="text-[11px] text-neutral-300 font-semibold mt-0.5">
-            Total Assets
+            Total {isEtb ? 'ETB' : 'USD'} Assets
           </div>
           <span className="text-[9px] text-neutral-400 block mt-0.5">
-            VIP Tier Base
+            {isEtb ? 'ETB VIP Tier Base' : 'USD VIP Tier Base'}
           </span>
         </div>
       </div>
 
-      {/* 3. MEMBERSHIP LEVEL CARD (Matching Screenshot with "More" Pill Button) */}
+      {/* Independent Secondary Wallet Summary Strip (Read-Only Separation Notice) */}
+      <div className="px-3.5 py-2.5 rounded-2xl bg-[#111317]/80 border border-neutral-800/80 flex items-center justify-between text-[11px]">
+        <span className="text-neutral-400">
+          {isEtb ? 'Separate USD (USDT) Wallet:' : 'Separate Ethiopian Birr (ETB) Wallet:'}
+        </span>
+        <span className={`font-extrabold ${isEtb ? 'text-[#E5A93C]' : 'text-emerald-300'}`}>
+          {isEtb
+            ? `$${secondaryBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`
+            : `${secondaryBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`}
+        </span>
+      </div>
+
+      {/* 3. MEMBERSHIP LEVEL CARD */}
       <div className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 flex items-center justify-between shadow-lg">
         <span className="text-sm font-extrabold text-white">
           {t('mine.membershipLevel', 'Membership level')}
@@ -176,7 +232,23 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 2. Team's income */}
+        {/* 2. Daily Profit & Income Ledgers */}
+        <div
+          onClick={() => setShowIncomeHistoryModal(true)}
+          className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
+        >
+          <div className="flex items-center gap-3.5">
+            <span className="w-8 h-8 rounded-full bg-gradient-to-br from-[#DC2626] to-[#B91C1C] text-[#FDE047] border border-[#E5A93C]/30 flex items-center justify-center font-black shrink-0 shadow-sm">
+              <TrendingUp size={16} className="text-[#FDE047]" />
+            </span>
+            <span className="text-sm font-semibold text-white group-hover:text-[#E5A93C] transition-colors">
+              Daily profit history
+            </span>
+          </div>
+          <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
+        </div>
+
+        {/* 3. Team's income */}
         <div
           onClick={() => setShowTeamModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -192,7 +264,7 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 3. Account change record */}
+        {/* 4. Account change record */}
         <div
           onClick={() => setShowAccountChangeModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -208,7 +280,7 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 4. Company Profile */}
+        {/* 5. Company Profile */}
         <div
           onClick={() => setShowCompanyModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -224,7 +296,7 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 5. Customer service */}
+        {/* 6. Customer service */}
         <div
           onClick={() => setShowCustomerServiceModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -240,7 +312,7 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 6. Invite friends */}
+        {/* 7. Invite friends */}
         <div
           onClick={() => setShowInviteModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -256,7 +328,7 @@ export const MineView: React.FC<MineViewProps> = ({
           <ChevronRight size={18} className="text-neutral-500 group-hover:text-white transition-colors" />
         </div>
 
-        {/* 7. Language Switcher Row */}
+        {/* 8. Language Switcher Row */}
         <div
           onClick={() => setShowLanguageModal(true)}
           className="p-4 rounded-2xl bg-[#111317] border border-neutral-850 hover:border-neutral-700 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] group shadow-md"
@@ -278,7 +350,7 @@ export const MineView: React.FC<MineViewProps> = ({
         </div>
       </div>
 
-      {/* 8. SIGN OUT BUTTON (Matching Screenshot centered clean white button) */}
+      {/* SIGN OUT BUTTON */}
       <div className="pt-6 pb-2 text-center flex flex-col items-center gap-2">
         <button
           onClick={() => {
@@ -303,6 +375,13 @@ export const MineView: React.FC<MineViewProps> = ({
         onClose={() => setShowWelfareModal(false)}
         user={user}
         onRefresh={onRefresh}
+      />
+
+      <IncomeHistoryModal
+        isOpen={showIncomeHistoryModal}
+        onClose={() => setShowIncomeHistoryModal(false)}
+        records={incomeData?.records || []}
+        user={user}
       />
 
       <TeamReportModal
@@ -343,6 +422,7 @@ export const MineView: React.FC<MineViewProps> = ({
         onClose={() => setShowMembershipModal(false)}
         user={user}
         vipTiers={vipTiers}
+        etbVipTiers={etbVipTiers}
         onNavigateTab={onNavigateTab}
       />
 

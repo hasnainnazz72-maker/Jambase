@@ -16,13 +16,37 @@ import {
   DatabaseIntegrityReport,
   AdminMemberSummary,
   AdminMemberDetail,
-  AuditLogEntry
+  AuditLogEntry,
+  CurrencyCode,
+  PlatformCurrencyConfig
 } from '../types';
+
+export interface IncomeWalletSnapshot {
+  balance: number;
+  frozenBalance: number;
+  totalAssets: number;
+  vipLevel: number;
+  todayProfit: number;
+  totalVipProfit: number;
+  totalEarnedIncome: number;
+  isClaimedToday: boolean;
+  isIncomePaused: boolean;
+  incomePauseReason?: string;
+}
 
 export interface IncomeResponse {
   user: User;
+  currency?: CurrencyCode;
   records: IncomeRecord[];
+  isClaimedToday?: boolean;
+  isClaimedTodayUSD?: boolean;
+  isClaimedTodayETB?: boolean;
+  currentUtcDate?: string;
+  dailyTicketStartingBalance?: number;
+  dailyTicketSpent?: number;
+  remainingDailyTicketBalance?: number;
   summary: {
+    currency?: CurrencyCode;
     totalAssets: number;
     availableBalance: number;
     frozenAssets: number;
@@ -30,19 +54,48 @@ export interface IncomeResponse {
     todayConcertIncome: number;
     todayFinancialIncome: number;
     totalIncome: number;
+    totalVipProfit?: number;
+    totalTeamCommission?: number;
+    vipLevel?: number;
     recordExpenditure: number;
     concertExpenditure: number;
     financialExpenditure: number;
     isIncomePaused: boolean;
     incomePauseReason?: string;
   };
+  wallets?: {
+    USD: IncomeWalletSnapshot;
+    ETB: IncomeWalletSnapshot;
+  };
 }
 
 export interface FinanceResponse {
   user: User;
+  currencyConfig?: PlatformCurrencyConfig;
+  cbeBankInfo?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+  };
+  ethiopianBanks?: string[];
   transactions: Transaction[];
   withdrawals: WithdrawalRequest[];
   deposits: DepositRequest[];
+}
+
+export interface CurrencyConfigResponse {
+  success: boolean;
+  usdVipTiers: VIPTier[];
+  etbVipTiers: VIPTier[];
+  cbeBankInfo: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+  };
+  ethiopianBanks: string[];
+  config: PlatformCurrencyConfig;
 }
 
 export interface TeamResponse {
@@ -82,6 +135,11 @@ export interface AdminOverviewResponse {
   validReferrals: number;
   totalPlatformBalance?: number;
   totalPlatformAssets?: number;
+  totalUsdBalance?: number;
+  totalUsdAssets?: number;
+  totalEtbBalance?: number;
+  totalEtbAssets?: number;
+  currencyConfig?: PlatformCurrencyConfig;
   withdrawalsList: WithdrawalRequest[];
   depositsList: DepositRequest[];
   referralsList: ReferralMember[];
@@ -286,9 +344,16 @@ export const api = {
     return res.json();
   },
 
-  async getVIPTiers(): Promise<VIPTier[]> {
-    const res = await fetch('/api/vip-tiers');
+  async getVIPTiers(currency?: CurrencyCode): Promise<VIPTier[]> {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetch(`/api/vip-tiers${query}`);
     if (!res.ok) throw new Error('Failed to fetch VIP tiers');
+    return res.json();
+  },
+
+  async getCurrencyConfig(): Promise<CurrencyConfigResponse> {
+    const res = await fetch('/api/currency-config');
+    if (!res.ok) throw new Error('Failed to fetch currency configuration');
     return res.json();
   },
 
@@ -338,25 +403,36 @@ export const api = {
     return res.json();
   },
 
-  async getIncome(): Promise<IncomeResponse> {
-    const res = await fetch('/api/income', {
+  async getIncome(currency?: CurrencyCode): Promise<IncomeResponse> {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetch(`/api/income${query}`, {
       headers: getUserHeaders()
     });
     if (!res.ok) throw new Error('Failed to fetch income summary');
     return res.json();
   },
 
-  async calculateDailyIncome(): Promise<{ success: boolean; message: string; record: IncomeRecord; user: User }> {
+  async getLedgerBreakdown(currency?: CurrencyCode): Promise<any> {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetch(`/api/ledger/breakdown${query}`, {
+      headers: getUserHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to fetch ledger breakdown');
+    return res.json();
+  },
+
+  async calculateDailyIncome(currency?: CurrencyCode): Promise<{ success: boolean; message: string; record: IncomeRecord; user: User }> {
     const res = await fetch('/api/income/claim-daily-vip', {
       method: 'POST',
-      headers: getUserHeaders()
+      headers: getUserHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ currency: currency || 'USD' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily profit');
     return data;
   },
 
-  async grab(currency?: 'USD' | string): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; currency?: string; baseBalance: number; appliedRate: number; vipLevel: number; newBalance: number; user: User }> {
+  async grab(currency?: CurrencyCode | string): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; currency?: string; baseBalance: number; appliedRate: number; vipLevel: number; newBalance: number; user: User }> {
     const res = await fetch('/api/grab', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
@@ -367,7 +443,7 @@ export const api = {
     return data;
   },
 
-  async switchCurrency(currency: 'USD' | string): Promise<{ success: boolean; activeCurrency: 'USD' | string; user: User }> {
+  async switchCurrency(currency: CurrencyCode | string): Promise<{ success: boolean; activeCurrency: CurrencyCode | string; user: User }> {
     const res = await fetch('/api/user/currency', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
@@ -378,20 +454,22 @@ export const api = {
     return data;
   },
 
-  async claimDailyVipIncome(): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; baseBalance: number; appliedRate: number; vipLevel: number; newBalance: number; user: User }> {
+  async claimDailyVipIncome(currency?: CurrencyCode | string): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; currency?: string; baseBalance: number; appliedRate: number; vipLevel: number; newBalance: number; user: User }> {
     const res = await fetch('/api/grab', {
       method: 'POST',
-      headers: getUserHeaders()
+      headers: getUserHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ currency: currency || 'USD' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily VIP income');
     return data;
   },
 
-  async claimDailyTicketProfit(): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; baseBalance?: number; totalPrincipal?: number; user: User }> {
+  async claimDailyTicketProfit(currency?: CurrencyCode | string): Promise<{ success: boolean; message: string; totalCredited: number; totalProfit: number; baseBalance?: number; totalPrincipal?: number; user: User }> {
     const res = await fetch('/api/income/claim-daily-vip', {
       method: 'POST',
-      headers: getUserHeaders()
+      headers: getUserHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ currency: currency || 'USD' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily profit');
@@ -414,8 +492,9 @@ export const api = {
     return res.json();
   },
 
-  async getFinance(): Promise<FinanceResponse> {
-    const res = await fetch('/api/finance', {
+  async getFinance(currency?: CurrencyCode | 'ALL'): Promise<FinanceResponse> {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetch(`/api/finance${query}`, {
       headers: getUserHeaders()
     });
     if (!res.ok) throw new Error('Failed to fetch finance data');
@@ -426,7 +505,8 @@ export const api = {
     amount: number;
     referenceNumber: string;
     paymentSlipUrl: string;
-    currency?: 'USD' | string;
+    depositDate?: string;
+    currency?: CurrencyCode | string;
     network?: string;
     bankName?: string;
     accountHolder?: string;
@@ -465,7 +545,8 @@ export const api = {
 
   async withdraw(params: {
     amount: number;
-    currency?: 'USD' | string;
+    currency?: CurrencyCode | string;
+    payoutMethod?: 'BANK' | 'CRYPTO';
     network?: string;
     walletAddress?: string;
     bankName?: string;
@@ -685,7 +766,7 @@ export const api = {
     return data;
   },
 
-  async registerUser(regData: { username: string; countryCode: string; phone: string; password: string; referralCode?: string }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
+  async registerUser(regData: { username: string; countryCode: string; phone: string; password: string; referralCode?: string; preferredCurrency?: CurrencyCode }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
     const res = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -855,7 +936,7 @@ export const api = {
 
   async adjustMemberBalance(
     userId: string,
-    params: { action: 'add' | 'deduct'; amount: number; reason?: string; type?: string; adminOperator?: string }
+    params: { action: 'add' | 'deduct'; amount: number; currency?: CurrencyCode; reason?: string; type?: string; adminOperator?: string }
   ): Promise<{ success: boolean; message: string; user: User; transaction: Transaction }> {
     const res = await fetch(`/api/admin/members/${userId}/balance`, {
       method: 'POST',
@@ -887,7 +968,13 @@ export const api = {
       status?: 'active' | 'suspended' | 'frozen';
       isIncomePaused?: boolean;
       incomePauseReason?: string;
+      isEtbIncomePaused?: boolean;
+      etbIncomePauseReason?: string;
       vipLevel?: number;
+      etbVipLevel?: number;
+      customVipOverride?: boolean;
+      etbCustomVipOverride?: boolean;
+      activeCurrency?: CurrencyCode;
       walletAddress?: string;
       phone?: string;
       adminNotes?: string;
@@ -909,7 +996,9 @@ export const api = {
     phone?: string;
     password?: string;
     initialBalance?: number;
+    currency?: CurrencyCode;
     vipLevel?: number;
+    etbVipLevel?: number;
     walletAddress?: string;
     referralCode?: string;
     referredBy?: string;
@@ -922,6 +1011,88 @@ export const api = {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to create member');
+    return data;
+  },
+
+  async distributeTeamCommission(params: {
+    userId: string;
+    memberUsername?: string;
+    yieldAmount: number;
+    currency?: CurrencyCode;
+  }): Promise<{ success: boolean; message: string; user: User }> {
+    const res = await fetch('/api/admin/distribute-team-commission', {
+      method: 'POST',
+      headers: getAdminHeaders(),
+      body: JSON.stringify(params)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to distribute team commission');
+    return data;
+  },
+
+  async getAdminCurrencyConfig(): Promise<{
+    success: boolean;
+    config: PlatformCurrencyConfig;
+    cbeBankInfo: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
+    etbVipTiers: VIPTier[];
+    usdVipTiers: VIPTier[];
+  }> {
+    const res = await fetch('/api/admin/currency-config', {
+      headers: getAdminHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch admin currency settings');
+    return data;
+  },
+
+  async updateAdminCurrencyConfig(config: Partial<PlatformCurrencyConfig>): Promise<{
+    success: boolean;
+    message: string;
+    config: PlatformCurrencyConfig;
+  }> {
+    const res = await fetch('/api/admin/currency-config', {
+      method: 'PUT',
+      headers: getAdminHeaders(),
+      body: JSON.stringify(config)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to save currency settings');
+    return data;
+  },
+
+  async getAdminEtbReport(): Promise<{
+    success: boolean;
+    generatedAt: string;
+    config: PlatformCurrencyConfig;
+    cbeBankInfo: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
+    totals: {
+      totalEtbAvailable: number;
+      totalEtbFrozen: number;
+      totalEtbAssets: number;
+      activeEtbMembers: number;
+      approvedDepositsCount: number;
+      approvedDepositsAmount: number;
+      pendingDepositsCount: number;
+      pendingDepositsAmount: number;
+      approvedWithdrawalsCount: number;
+      approvedWithdrawalsAmount: number;
+      pendingWithdrawalsCount: number;
+      pendingWithdrawalsAmount: number;
+      bankWithdrawalsCount: number;
+      cryptoWithdrawalsCount: number;
+      etbVipProfitsTotal: number;
+      etbTeamCommissionsTotal: number;
+    };
+    etbVipDistribution: Record<string, number>;
+    recentEtbDeposits: DepositRequest[];
+    recentEtbWithdrawals: WithdrawalRequest[];
+    recentEtbTransactions: Transaction[];
+  }> {
+    const res = await fetch('/api/admin/reports/etb', {
+      headers: getAdminHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load ETB financial report');
     return data;
   }
 };

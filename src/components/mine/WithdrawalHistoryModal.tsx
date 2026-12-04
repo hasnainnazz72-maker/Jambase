@@ -5,12 +5,10 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
-  Filter,
   Copy,
-  Check,
-  AlertTriangle
+  Check
 } from 'lucide-react';
-import { WithdrawalRequest, User } from '../../types';
+import { WithdrawalRequest, User, CurrencyCode } from '../../types';
 
 interface WithdrawalHistoryModalProps {
   isOpen: boolean;
@@ -22,10 +20,10 @@ interface WithdrawalHistoryModalProps {
 export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
   isOpen,
   onClose,
-  withdrawals = [],
-  user
+  withdrawals = []
 }) => {
   const [filter, setFilter] = useState<'all' | 'Pending' | 'Completed' | 'Rejected'>('all');
+  const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -37,7 +35,11 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
   };
 
   const safeWithdrawals = withdrawals || [];
-  const filtered = safeWithdrawals.filter(w => filter === 'all' || w.status === filter);
+  const filtered = safeWithdrawals.filter(w => {
+    const cur = (w.currency || 'USD').toUpperCase();
+    if (currencyFilter !== 'ALL' && cur !== currencyFilter) return false;
+    return filter === 'all' || w.status === filter || (filter === 'Completed' && w.status === 'Approved');
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -53,7 +55,7 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Withdrawal History</h2>
-              <p className="text-[10px] text-neutral-400">Status, Net Payouts & Transaction IDs</p>
+              <p className="text-[10px] text-neutral-400">USD & ETB Payouts, Fees & Statuses</p>
             </div>
           </div>
           <button
@@ -66,6 +68,25 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+          {/* Currency Switch */}
+          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-[11px] font-bold">
+            {(['ALL', 'USD', 'ETB'] as const).map(c => (
+              <button
+                key={c}
+                onClick={() => setCurrencyFilter(c)}
+                className={`py-1 rounded-lg transition-colors ${
+                  currencyFilter === c
+                    ? c === 'ETB'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#DC2626] text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {c === 'ALL' ? 'All Currencies' : c}
+              </button>
+            ))}
+          </div>
+
           {/* Status Filter Chips */}
           <div className="flex items-center gap-1.5 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-xs font-semibold">
             {(['all', 'Pending', 'Completed', 'Rejected'] as const).map(f => (
@@ -93,19 +114,24 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
                 const isPending = wd.status === 'Pending';
                 const isCompleted = wd.status === 'Completed' || wd.status === 'Approved';
                 const isRejected = wd.status === 'Rejected';
+                const isEtb = (wd.currency || 'USD').toUpperCase() === 'ETB';
+                const fmt = (n: number) =>
+                  `${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
                 return (
                   <div
                     key={wd.id}
-                    className="p-4 rounded-2xl bg-[#14161f] border border-neutral-800 space-y-2.5 text-xs"
+                    className={`p-4 rounded-2xl bg-[#14161f] border space-y-2.5 text-xs ${
+                      isEtb ? 'border-emerald-500/30' : 'border-neutral-800'
+                    }`}
                   >
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-white text-sm">
-                          ${wd.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`font-extrabold text-sm ${isEtb ? 'text-emerald-300' : 'text-white'}`}>
+                          {!isEtb && '$'}{fmt(wd.amount)} {isEtb ? 'ETB' : 'USDT'}
                         </span>
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400">
-                          {wd.bankName || wd.network || 'USDT'}
+                          {wd.bankName || wd.network || (isEtb ? 'ETB Bank' : 'USDT')}
                         </span>
                       </div>
                       <span
@@ -126,17 +152,23 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
 
                     <div className="grid grid-cols-2 gap-2 text-[11px] text-neutral-400 pt-1 border-t border-neutral-800/80">
                       <div>
-                        Platform Fee (5%): <strong className="text-neutral-200">${wd.fee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</strong>
+                        Fee: <strong className="text-neutral-200">{!isEtb && '$'}{fmt(wd.fee)} {isEtb ? 'ETB' : 'USDT'}</strong>
                       </div>
                       <div>
-                        Net Payout: <strong className="text-[#E5A93C] font-bold">${wd.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</strong>
+                        Net Payout: <strong className={`${isEtb ? 'text-emerald-300' : 'text-[#E5A93C]'} font-bold`}>{!isEtb && '$'}{fmt(wd.netAmount)} {isEtb ? 'ETB' : 'USDT'}</strong>
                       </div>
                     </div>
+
+                    {isEtb && wd.payoutMethod === 'CRYPTO' && wd.usdEquivalentAmount !== undefined && (
+                      <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300">
+                        Crypto USDT Equivalent: <strong>${wd.usdEquivalentAmount.toFixed(2)} USDT</strong> (@ {wd.conversionRateUsed || 125} ETB/USDT)
+                      </div>
+                    )}
 
                     <div className="p-2 rounded-xl bg-black/60 border border-neutral-800/80 flex items-center justify-between text-[10px] font-mono text-neutral-400">
                       <span className="truncate max-w-[240px]">Account: {wd.accountNumber || wd.walletAddress}</span>
                       <button
-                        onClick={() => handleCopy(wd.accountNumber || wd.walletAddress, wd.id)}
+                        onClick={() => handleCopy(wd.accountNumber || wd.walletAddress || '', wd.id)}
                         className="text-neutral-400 hover:text-white shrink-0 ml-1"
                         title="Copy Account Number"
                       >

@@ -5,25 +5,20 @@ import {
   CheckCircle2,
   AlertCircle,
   Search,
-  ChevronRight,
-  TrendingUp,
-  Award,
   Crown,
-  DollarSign,
   Copy,
-  Check,
-  ShieldCheck,
-  Filter
+  Check
 } from 'lucide-react';
-import { ReferralMember, User, VIPTier } from '../../types';
+import { User, CurrencyCode } from '../../types';
 import { TeamResponse } from '../../services/api';
-import { VIP_TIERS } from '../../data/seedData';
+import { VIP_TIERS, ETB_VIP_TIERS } from '../../data/seedData';
 
 interface TeamReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: User | null;
   teamData: TeamResponse | null;
+  onRefresh?: () => void;
 }
 
 export const TeamReportModal: React.FC<TeamReportModalProps> = ({
@@ -35,10 +30,10 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
   const [filterTier, setFilterTier] = useState<'all' | '1' | '2' | '3' | 'valid'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
 
   if (!isOpen) return null;
 
+  const isEtb = user?.activeCurrency === 'ETB';
   const referralCode = user?.referralCode || 'JAM888';
   const referralLink = `${window.location.origin}?ref=${referralCode}`;
 
@@ -49,10 +44,10 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
   const level3Count = referrals.filter(r => r.level === 3).length;
   const totalDeposit = teamData?.summary.totalTeamDeposit || referrals.reduce((sum, r) => sum + r.totalDeposit, 0);
 
-  // VIP Next tier progress
-  const currentLevel = user?.vipLevel || 1;
-  const currentTier = VIP_TIERS.find(t => t.level === currentLevel) || VIP_TIERS[0];
-  const nextTier = VIP_TIERS.find(t => t.level === currentLevel + 1);
+  const tierList = isEtb ? ETB_VIP_TIERS : VIP_TIERS;
+  const currentLevel = isEtb ? (user?.etbVipLevel || 1) : (user?.vipLevel || 1);
+  const nextTier = tierList.find(t => t.level === currentLevel + 1);
+  const activeAssets = isEtb ? (user?.etbTotalAssets ?? user?.etbBalance ?? 0) : (user?.usdTotalAssets ?? user?.totalAssets ?? 0);
 
   const filteredReferrals = referrals.filter(r => {
     if (filterTier === '1' && r.level !== 1) return false;
@@ -73,12 +68,6 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(referralCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
@@ -93,7 +82,7 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Team Performance Report</h2>
-              <p className="text-[10px] text-neutral-400">Direct Members, Sub-tiers & Rebates</p>
+              <p className="text-[10px] text-neutral-400">Direct Members, Sub-tiers & Dual-Currency Rebates</p>
             </div>
           </div>
           <button
@@ -123,22 +112,19 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
               <span className="text-[11px] text-neutral-400 font-medium block">Valid Direct Investors</span>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span className="text-xl font-extrabold text-[#E5A93C]">{validDirectCount}</span>
-                <span className="text-[10px] text-[#E5A93C]/80 font-bold">qualified (≥$30 USDT)</span>
+                <span className="text-[10px] text-[#E5A93C]/80 font-bold">qualified</span>
               </div>
               <span className="text-[10px] text-neutral-400 mt-1 block">
-                VIP Tier Multiplier Active
+                USD ≥$30 or ETB ≥2,000
               </span>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800">
-              <span className="text-[11px] text-neutral-400 font-medium block">Total Team Deposit</span>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-xl font-extrabold text-white">${totalDeposit.toLocaleString()}</span>
-                <span className="text-[10px] text-neutral-500">USDT</span>
+              <span className="text-[11px] text-neutral-400 font-medium block">Commission Earned</span>
+              <div className="mt-1 space-y-0.5 text-xs font-extrabold">
+                <div className="text-[#E5A93C]">${(user?.usdTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</div>
+                <div className="text-emerald-300">{(user?.etbTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</div>
               </div>
-              <span className="text-[10px] text-neutral-400 mt-1 block">
-                Total combined team assets
-              </span>
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800">
@@ -148,7 +134,7 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
                 <span className="text-[10px] text-neutral-500">/ 8% / 4%</span>
               </div>
               <span className="text-[10px] text-neutral-400 mt-1 block">
-                Daily subordinate yield dividend
+                Credited in source member's currency
               </span>
             </div>
           </div>
@@ -157,10 +143,14 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
           <div className="p-4 rounded-2xl bg-gradient-to-br from-[#1a0f0f] to-[#141014] border border-[#DC2626]/40 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-extrabold text-white flex items-center gap-1.5">
-                <Crown size={14} className="text-[#E5A93C]" /> VIP Qualification Status
+                <Crown size={14} className={isEtb ? 'text-emerald-400' : 'text-[#E5A93C]'} /> {isEtb ? 'ETB VIP Progress' : 'USD VIP Qualification'}
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] text-[10px] font-black uppercase border border-[#E5A93C]/30">
-                VIP {currentLevel} ACTIVE
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                isEtb
+                  ? 'bg-emerald-900/60 text-emerald-300 border-emerald-500/40'
+                  : 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] border-[#E5A93C]/30'
+              }`}>
+                {isEtb ? `ETB VIP ${currentLevel}` : `VIP ${currentLevel} ACTIVE`}
               </span>
             </div>
 
@@ -171,36 +161,42 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
                   <span className="text-[#E5A93C] font-bold">{(nextTier.dailyRate * 100).toFixed(1)}% Daily Rate</span>
                 </div>
 
-                {/* Balance Progress */}
                 <div>
                   <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
                     <span>Balance Requirement:</span>
-                    <span>${(user?.totalAssets || 0).toLocaleString()} / ${nextTier.minBalance.toLocaleString()} USDT</span>
+                    <span>
+                      {isEtb
+                        ? `${activeAssets.toLocaleString()} / ${nextTier.minBalance.toLocaleString()} ETB`
+                        : `$${activeAssets.toLocaleString()} / $${nextTier.minBalance.toLocaleString()} USDT`}
+                    </span>
                   </div>
                   <div className="h-1.5 rounded-full bg-neutral-800 overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#DC2626] to-[#E5A93C] rounded-full"
-                      style={{ width: `${Math.min(100, ((user?.totalAssets || 0) / nextTier.minBalance) * 100)}%` }}
+                      className={`h-full rounded-full ${isEtb ? 'bg-emerald-500' : 'bg-gradient-to-r from-[#DC2626] to-[#E5A93C]'}`}
+                      style={{ width: `${Math.min(100, (activeAssets / nextTier.minBalance) * 100)}%` }}
                     />
                   </div>
                 </div>
 
-                {/* Direct Members Progress */}
-                <div>
-                  <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
-                    <span>Valid Direct Members (≥$30 USDT):</span>
-                    <span>{validDirectCount} / {nextTier.minDirectMembers}</span>
+                {!isEtb && (
+                  <div>
+                    <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
+                      <span>Valid Direct Members:</span>
+                      <span>{validDirectCount} / {nextTier.minDirectMembers}</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-neutral-800 overflow-hidden">
+                      <div
+                        className="h-full bg-[#E5A93C] rounded-full"
+                        style={{ width: `${Math.min(100, (validDirectCount / (nextTier.minDirectMembers || 1)) * 100)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 rounded-full bg-neutral-800 overflow-hidden">
-                    <div
-                      className="h-full bg-[#E5A93C] rounded-full"
-                      style={{ width: `${Math.min(100, (validDirectCount / (nextTier.minDirectMembers || 1)) * 100)}%` }}
-                    />
-                  </div>
-                </div>
+                )}
               </div>
             ) : (
-              <p className="text-xs text-[#E5A93C] font-bold">You have attained the maximum VIP 6 Royal Diamond Tier!</p>
+              <p className="text-xs text-[#E5A93C] font-bold">
+                Maximum {isEtb ? 'ETB VIP 5' : 'USD VIP 6'} Tier Achieved!
+              </p>
             )}
           </div>
 
@@ -229,7 +225,6 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
               <span className="text-[10px] text-neutral-400">{filteredReferrals.length} members shown</span>
             </div>
 
-            {/* Filter Chips */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-bold scrollbar-none">
               {[
                 { id: 'all', label: 'All Tiers' },
@@ -252,7 +247,6 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
               ))}
             </div>
 
-            {/* Search Input */}
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
               <input
@@ -272,50 +266,53 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
                 No members found matching your filters.
               </div>
             ) : (
-              filteredReferrals.map((member) => (
-                <div
-                  key={member.id}
-                  className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={member.avatar}
-                      alt={member.username}
-                      className="w-10 h-10 rounded-full object-cover border border-neutral-700 shrink-0"
-                      referrerPolicy="no-referrer"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-white truncate">{member.username}</span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400 font-bold">
-                          Tier {member.level}
+              filteredReferrals.map((member) => {
+                const memCur: CurrencyCode = (member as any).activeCurrency === 'ETB' ? 'ETB' : 'USD';
+                return (
+                  <div
+                    key={member.id}
+                    className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={member.avatar}
+                        alt={member.username}
+                        className="w-10 h-10 rounded-full object-cover border border-neutral-700 shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-white truncate">{member.username}</span>
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-neutral-800 text-neutral-400 font-bold">
+                            Tier {member.level}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-neutral-400 block mt-0.5">
+                          Deposit: <strong className="text-white">{memCur === 'ETB' ? `${member.totalDeposit.toLocaleString()} ETB` : `$${member.totalDeposit.toLocaleString()} USDT`}</strong> • Balance: {memCur === 'ETB' ? `${member.balance.toLocaleString()} ETB` : `$${member.balance.toLocaleString()} USDT`}
+                        </span>
+                        <span className="text-[9px] text-neutral-500 mt-0.5 block">
+                          Joined: {new Date(member.registeredAt).toLocaleDateString()}
                         </span>
                       </div>
-                      <span className="text-[10px] text-neutral-400 block mt-0.5">
-                        Deposit: <strong className="text-white">${member.totalDeposit.toLocaleString()} USDT</strong> • Balance: ${member.balance.toLocaleString()} USDT
-                      </span>
-                      <span className="text-[9px] text-neutral-500 mt-0.5 block">
-                        Joined: {new Date(member.registeredAt).toLocaleDateString()}
-                      </span>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      {member.isValid ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#E5A93C]/15 text-[#E5A93C] border border-[#E5A93C]/30 flex items-center gap-1">
+                          <CheckCircle2 size={10} /> Valid
+                        </span>
+                      ) : (
+                        <span
+                          title={member.disqualifiedReason || 'Deposit below qualifying threshold'}
+                          className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1 cursor-help"
+                        >
+                          <AlertCircle size={10} /> Pending Qualify
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <div className="text-right shrink-0">
-                    {member.isValid ? (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#E5A93C]/15 text-[#E5A93C] border border-[#E5A93C]/30 flex items-center gap-1">
-                        <CheckCircle2 size={10} /> Valid
-                      </span>
-                    ) : (
-                      <span
-                        title={member.disqualifiedReason || 'Deposit/Investment under $30 USDT'}
-                        className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center gap-1 cursor-help"
-                      >
-                        <AlertCircle size={10} /> Under $30 USDT
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

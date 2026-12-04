@@ -1,35 +1,29 @@
 import React, { useState } from 'react';
-import {
-  X,
-  FileText,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Sparkles,
-  Ticket,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  Filter
-} from 'lucide-react';
-import { Transaction } from '../../types';
+import { X, FileText } from 'lucide-react';
+import { Transaction, CurrencyCode } from '../../types';
 
 interface TransactionHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   transactions: Transaction[];
+  initialCurrencyFilter?: 'ALL' | CurrencyCode;
 }
 
 export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = ({
   isOpen,
   onClose,
-  transactions = []
+  transactions = [],
+  initialCurrencyFilter = 'ALL'
 }) => {
   const [filter, setFilter] = useState<'all' | 'deposit' | 'withdrawal' | 'ticket_purchase' | 'vip_profit' | 'team_commission' | 'task_reward'>('all');
+  const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>(initialCurrencyFilter);
 
   if (!isOpen) return null;
 
   const safeTransactions = transactions || [];
   const filtered = safeTransactions.filter(t => {
+    const txCur = (t.currency || 'USD').toUpperCase();
+    if (currencyFilter !== 'ALL' && txCur !== currencyFilter) return false;
     if (filter === 'all') return true;
     if (filter === 'vip_profit') return t.type === 'vip_profit' || t.category === 'vip_profit' || t.type === 'daily_income';
     if (filter === 'team_commission') return t.type === 'team_commission' || t.category === 'team_commission' || t.type === 'referral_commission';
@@ -50,7 +44,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Transaction History</h2>
-              <p className="text-[10px] text-neutral-400">All Account Balance Debits & Credits (Unique TX IDs)</p>
+              <p className="text-[10px] text-neutral-400">Independent USD & ETB Account Records</p>
             </div>
           </div>
           <button
@@ -63,13 +57,31 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {/* Currency Filter Switch */}
+          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-[11px] font-bold">
+            {(['ALL', 'USD', 'ETB'] as const).map(c => (
+              <button
+                key={c}
+                onClick={() => setCurrencyFilter(c)}
+                className={`py-1 rounded-lg transition-colors ${
+                  currencyFilter === c
+                    ? c === 'ETB'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#DC2626] text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {c === 'ALL' ? 'All Currencies' : c}
+              </button>
+            ))}
+          </div>
+
           {/* Filter Chips */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold scrollbar-none">
             {[
               { id: 'all', label: 'All' },
               { id: 'vip_profit', label: 'VIP Profit' },
               { id: 'team_commission', label: 'Team Commission' },
-              { id: 'ticket_purchase', label: 'Purchases' },
               { id: 'deposit', label: 'Deposits' },
               { id: 'withdrawal', label: 'Withdrawals' },
               { id: 'task_reward', label: 'Rewards' }
@@ -95,15 +107,19 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
           ) : (
             <div className="space-y-2.5">
               {filtered.map((tx) => {
-                const isCommission = tx.type === 'team_commission' || tx.category === 'team_commission';
+                const isCommission = tx.type === 'team_commission' || tx.category === 'team_commission' || tx.type === 'referral_commission';
                 const isVipProfit = tx.type === 'vip_profit' || tx.category === 'vip_profit' || tx.type === 'daily_income';
                 const isPositive = tx.type === 'deposit' || isVipProfit || tx.type === 'task_reward' || isCommission;
+                const isEtb = (tx.currency || 'USD').toUpperCase() === 'ETB';
+                const formattedAmount = `${Number(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
                 return (
                   <div
                     key={tx.id}
                     className={`p-3.5 rounded-2xl bg-[#14161f] border flex items-center justify-between gap-3 text-xs ${
-                      isCommission
+                      isEtb
+                        ? 'border-emerald-500/30'
+                        : isCommission
                         ? 'border-amber-500/30'
                         : isVipProfit
                         ? 'border-[#E5A93C]/40'
@@ -111,8 +127,15 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                     }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-bold text-white truncate">{tx.title}</span>
+                        <span
+                          className={`text-[9px] px-1.5 py-0.5 rounded font-black uppercase ${
+                            isEtb ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          {isEtb ? 'ETB' : 'USD'}
+                        </span>
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded font-extrabold uppercase ${
                             tx.status === 'completed'
@@ -135,10 +158,20 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                     </div>
 
                     <div className="text-right shrink-0 pl-2">
-                      <span className={`text-sm font-extrabold font-mono ${
-                        isCommission ? 'text-amber-400' : isPositive ? 'text-[#E5A93C]' : 'text-neutral-200'
-                      }`}>
-                        {isPositive ? '+' : '-'}${Number(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT
+                      <span
+                        className={`text-sm font-extrabold font-mono whitespace-nowrap ${
+                          isEtb
+                            ? isPositive
+                              ? 'text-emerald-400'
+                              : 'text-neutral-200'
+                            : isCommission
+                            ? 'text-amber-400'
+                            : isPositive
+                            ? 'text-[#E5A93C]'
+                            : 'text-neutral-200'
+                        }`}
+                      >
+                        {isPositive ? '+' : '-'}{!isEtb && '$'}{formattedAmount} {isEtb ? 'ETB' : 'USDT'}
                       </span>
                     </div>
                   </div>

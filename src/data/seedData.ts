@@ -1,4 +1,4 @@
-import { VIPTier, Ticket, Category, Artist, TaskItem, PlatformNotice } from '../types';
+import { VIPTier, Ticket, Category, Artist, TaskItem, PlatformNotice, PlatformCurrencyConfig } from '../types';
 
 export const VIP_TIERS: VIPTier[] = [
   {
@@ -68,6 +68,104 @@ export const VIP_TIERS: VIPTier[] = [
     badge: '💎 VIP 6'
   }
 ];
+
+/**
+ * System B: Independent Ethiopian Birr (ETB) VIP Packages
+ * Non-overlapping semi-open interval rule:
+ * - VIP 1: 2,000 <= balance < 100,000 ETB (2.0% daily compound profit)
+ * - VIP 2: 100,000 <= balance < 250,000 ETB (2.5% daily compound profit)
+ * - VIP 3: 250,000 <= balance < 500,000 ETB (3.0% daily compound profit)
+ * - VIP 4: 500,000 <= balance < 2,000,000 ETB (4.0% daily compound profit)
+ * - VIP 5: 2,000,000 <= balance <= 5,000,000 ETB (5.0% daily compound profit; yields capped at 5,000,000 ETB base)
+ */
+export const ETB_VIP_TIERS: VIPTier[] = [
+  {
+    level: 1,
+    name: 'ETB VIP 1',
+    minBalance: 2000,
+    maxBalance: 100000,
+    minDirectMembers: 0,
+    dailyRate: 0.02, // 2.0%
+    description: 'VIP 1: 2,000 – 99,999.99 ETB with 2.0% daily compound profit.',
+    color: '#E5A93C',
+    badge: '★ ETB VIP 1'
+  },
+  {
+    level: 2,
+    name: 'ETB VIP 2',
+    minBalance: 100000,
+    maxBalance: 250000,
+    minDirectMembers: 0,
+    dailyRate: 0.025, // 2.5%
+    description: 'VIP 2: 100,000 – 249,999.99 ETB with 2.5% daily compound profit.',
+    color: '#F59E0B',
+    badge: '★★ ETB VIP 2'
+  },
+  {
+    level: 3,
+    name: 'ETB VIP 3',
+    minBalance: 250000,
+    maxBalance: 500000,
+    minDirectMembers: 0,
+    dailyRate: 0.03, // 3.0%
+    description: 'VIP 3: 250,000 – 499,999.99 ETB with 3.0% daily compound profit.',
+    color: '#F97316',
+    badge: '★★★ ETB VIP 3'
+  },
+  {
+    level: 4,
+    name: 'ETB VIP 4',
+    minBalance: 500000,
+    maxBalance: 2000000,
+    minDirectMembers: 0,
+    dailyRate: 0.04, // 4.0%
+    description: 'VIP 4: 500,000 – 1,999,999.99 ETB with 4.0% daily compound profit.',
+    color: '#EF4444',
+    badge: '★★★★ ETB VIP 4'
+  },
+  {
+    level: 5,
+    name: 'ETB VIP 5',
+    minBalance: 2000000,
+    maxBalance: 5000000,
+    minDirectMembers: 0,
+    dailyRate: 0.05, // 5.0%
+    description: 'VIP 5: 2,000,000 – 5,000,000 ETB with 5.0% daily compound profit.',
+    color: '#A855F7',
+    badge: '👑 ETB VIP 5'
+  }
+];
+
+export const ETB_CBE_BANK_INFO = {
+  bankName: 'Commercial Bank of Ethiopia (CBE)',
+  accountNumber: '1000707299577',
+  accountHolder: 'Riyad Adam',
+  minDeposit: 2000
+};
+
+export const ETHIOPIAN_BANKS: string[] = [
+  'Commercial Bank of Ethiopia (CBE)',
+  'Awash Bank',
+  'Dashen Bank',
+  'Bank of Abyssinia',
+  'Wegagen Bank',
+  'Hibret Bank (United Bank)',
+  'Nib International Bank',
+  'Cooperative Bank of Oromia',
+  'Zemen Bank',
+  'Telebirr / CBE Birr Wallet'
+];
+
+export const DEFAULT_CURRENCY_CONFIG: PlatformCurrencyConfig = {
+  etbMinDeposit: 2000,
+  etbMinWithdrawal: 500,
+  etbWithdrawalFeeRate: 0.05,
+  etbCryptoWithdrawEnabled: true,
+  etbToUsdRate: 125,
+  usdMinDeposit: 10,
+  usdMinWithdrawal: 6,
+  usdWithdrawalFeeRate: 0.05
+};
 
 export const INITIAL_CATEGORIES: Category[] = [
   { id: 'cat-1', name: 'All Events', slug: 'all', isActive: true },
@@ -423,8 +521,15 @@ export const INITIAL_NOTICES: PlatformNotice[] = [
   {
     id: 'n-3',
     title: 'System Notice: 24-Hour Daily Income Engine Executes at 00:00 UTC',
-    content: 'Minimum balance required for daily yield is $10.00 USDT (VIP 1). Ensure your available balance remains above $10.00 USDT to maintain uninterrupted daily income.',
+    content: 'Minimum balance required for daily yield is $10.00 USDT (USD VIP 1) or 2,000 ETB (ETB VIP 1). Both USD and ETB accounts operate completely independently.',
     date: '2026-08-26',
     type: 'system'
+  },
+  {
+    id: 'n-4',
+    title: 'Ethiopian Birr (ETB) Local Bank Deposit & VIP Tiers Live',
+    content: 'Ethiopian members can deposit in ETB via Commercial Bank of Ethiopia (CBE) Account 1000707299577 (Riyad Adam) and earn 2.0% to 5.0% daily ETB compound yield across VIP 1–5.',
+    date: '2026-08-29',
+    type: 'reward'
   }
 ];

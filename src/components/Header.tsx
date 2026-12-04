@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, ShieldAlert, SlidersHorizontal, Clock, Globe, Headphones } from 'lucide-react';
-import { User, TabType } from '../types';
+import { Clock, Headphones } from 'lucide-react';
+import { User, TabType, CurrencyCode } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
 
 interface HeaderProps {
@@ -10,6 +10,7 @@ interface HeaderProps {
   onOpenVIPModal?: () => void;
   onOpenLanguageModal: () => void;
   onOpenCustomerService?: () => void;
+  onSwitchCurrency?: (currency: CurrencyCode) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -18,7 +19,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenNotifications,
   onOpenVIPModal,
   onOpenLanguageModal,
-  onOpenCustomerService
+  onOpenCustomerService,
+  onSwitchCurrency
 }) => {
   const [utcTime, setUtcTime] = useState('');
   const { t, currentLanguageOption } = useLanguage();
@@ -37,11 +39,15 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const isHomePage = currentTab === 'home';
+  const activeCurrency: CurrencyCode = user?.activeCurrency === 'ETB' ? 'ETB' : 'USD';
+  const isEtb = activeCurrency === 'ETB';
+  const displayVipLevel = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
+  const displayBalance = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? user?.balance ?? 0);
 
   const getTabTitle = () => {
     switch (currentTab) {
       case 'grab':
-        return 'VIP Exclusive Grab';
+        return isEtb ? 'ETB VIP Grab' : 'VIP Exclusive Grab';
       case 'task':
         return t('task.title', 'Task Center');
       case 'finance':
@@ -54,29 +60,29 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header id="app-header" className="sticky top-0 z-30 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-neutral-800/80 px-3.5 py-2.5">
-      <div className="max-w-md mx-auto flex items-center justify-between">
+    <header id="app-header" className="sticky top-0 z-30 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-neutral-800/80 px-3 py-2.5">
+      <div className="max-w-md mx-auto flex items-center justify-between gap-1.5">
         {/* Left Side: Brand Logo ONLY on Home Page */}
         {isHomePage ? (
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-red-700 to-amber-900 border border-amber-500/70 flex items-center justify-center shadow-lg shadow-red-950/40 shrink-0">
-              <span className="font-extrabold text-amber-300 text-sm tracking-tighter">JB</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-red-700 to-amber-900 border border-amber-500/70 flex items-center justify-center shadow-lg shadow-red-950/40 shrink-0">
+              <span className="font-extrabold text-amber-300 text-xs tracking-tighter">JB</span>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-col">
                 <div className="flex items-baseline leading-none">
-                  <span className="font-black text-sm text-red-600 tracking-tight">HBO</span>
-                  <span className="font-extrabold text-sm text-[#E5A93C] tracking-wide ml-1">JAMBASE</span>
+                  <span className="font-black text-xs text-red-600 tracking-tight">HBO</span>
+                  <span className="font-extrabold text-xs text-[#E5A93C] tracking-wide ml-1">JAMBASE</span>
                 </div>
-                <div className="flex items-center justify-center gap-1 my-0.5">
-                  <div className="h-[0.5px] w-3 bg-[#E5A93C]/60"></div>
-                  <span className="font-bold text-[8px] text-[#E5A93C] tracking-[0.2em] leading-none">MUSIC</span>
-                  <div className="h-[0.5px] w-3 bg-[#E5A93C]/60"></div>
+                <div className="flex items-center gap-1 my-0.5">
+                  <div className="h-[0.5px] w-2.5 bg-[#E5A93C]/60"></div>
+                  <span className="font-bold text-[7px] text-[#E5A93C] tracking-[0.18em] leading-none">MUSIC</span>
+                  <div className="h-[0.5px] w-2.5 bg-[#E5A93C]/60"></div>
                 </div>
               </div>
               {utcTime && (
-                <div className="flex items-center gap-1 text-[9px] font-mono text-neutral-400 leading-none mt-0.5">
-                  <Clock size={9} className="text-[#E5A93C]" />
+                <div className="flex items-center gap-1 text-[8px] font-mono text-neutral-400 leading-none mt-0.5">
+                  <Clock size={8} className="text-[#E5A93C]" />
                   <span>{utcTime}</span>
                 </div>
               )}
@@ -97,14 +103,47 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         )}
 
-        {/* Right Side: VIP Level, Language Switcher, Balance, Customer Support (Matching Reference Flex) */}
-        <div className="flex items-center gap-1.5">
+        {/* Right Side: Currency Toggle, VIP Level, Language Switcher, Balance, Support */}
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Compact Independent USD | ETB Workspace Switcher */}
+          {onSwitchCurrency && (
+            <div
+              className="flex items-center p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[9px] font-black"
+              title="Switch Independent Currency System (USD or ETB)"
+            >
+              <button
+                type="button"
+                id="header-currency-usd-btn"
+                onClick={() => onSwitchCurrency('USD')}
+                className={`px-1.5 py-0.5 rounded-md transition-colors ${
+                  !isEtb ? 'bg-[#DC2626] text-white' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                USD
+              </button>
+              <button
+                type="button"
+                id="header-currency-etb-btn"
+                onClick={() => onSwitchCurrency('ETB')}
+                className={`px-1.5 py-0.5 rounded-md transition-colors ${
+                  isEtb ? 'bg-emerald-600 text-white' : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                ETB
+              </button>
+            </div>
+          )}
+
           {/* VIP Level Badge */}
           <button
             onClick={onOpenVIPModal}
-            className="px-2 py-1 rounded-lg bg-[#3b080b] border border-[#E5A93C]/60 text-xs font-bold text-[#E5A93C] hover:border-[#E5A93C] transition-colors"
+            className={`px-1.5 py-1 rounded-lg border text-[10px] font-bold transition-colors whitespace-nowrap ${
+              isEtb
+                ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300 hover:border-emerald-400'
+                : 'bg-[#3b080b] border-[#E5A93C]/60 text-[#E5A93C] hover:border-[#E5A93C]'
+            }`}
           >
-            VIP {user?.vipLevel || 1}
+            {isEtb ? `ETB V${displayVipLevel}` : `VIP ${displayVipLevel}`}
           </button>
 
           {/* Language Selector Button */}
@@ -112,28 +151,29 @@ export const Header: React.FC<HeaderProps> = ({
             id="language-selector-btn"
             onClick={onOpenLanguageModal}
             title="Switch Language"
-            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-neutral-900 border border-neutral-700/70 hover:border-amber-400/50 text-xs font-semibold text-neutral-200 transition-colors"
+            className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700/70 hover:border-amber-400/50 text-[10px] font-semibold text-neutral-200 transition-colors"
           >
-            <span className="text-sm">{currentLanguageOption.flag}</span>
-            <span className="text-[10px] uppercase font-bold text-neutral-300">
-              {currentLanguageOption.code}
-            </span>
+            <span className="text-xs">{currentLanguageOption.flag}</span>
           </button>
 
-          {/* Balance Pill (displays active USD/USDT balance) */}
+          {/* Active Wallet Balance Pill */}
           <div
             onClick={onOpenVIPModal}
-            className="cursor-pointer flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700/60 text-xs font-bold text-[#E5A93C] hover:border-amber-400/50 transition-colors"
-            title="Active: USDT Wallet"
+            className={`cursor-pointer flex items-center gap-0.5 px-2 py-1 rounded-lg bg-neutral-900 border text-[11px] font-bold transition-colors whitespace-nowrap ${
+              isEtb
+                ? 'border-emerald-600/60 text-emerald-300 hover:border-emerald-400'
+                : 'border-neutral-700/60 text-[#E5A93C] hover:border-amber-400/50'
+            }`}
+            title={isEtb ? 'Active: Ethiopian Birr (ETB) Wallet' : 'Active: USD / USDT Wallet'}
           >
-            <span>$</span>
+            {!isEtb && <span>$</span>}
             <span>
-              {(user?.balance ?? user?.usdBalance ?? 0).toLocaleString(undefined, {
+              {displayBalance.toLocaleString(undefined, {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
               })}
             </span>
-            <span className="text-[10px] text-neutral-400">USDT</span>
+            <span className="text-[9px] text-neutral-400">{isEtb ? 'ETB' : 'USDT'}</span>
           </div>
 
           {/* 24/7 VIP Customer Support / Service Button with Red Notification Dot */}
@@ -141,7 +181,7 @@ export const Header: React.FC<HeaderProps> = ({
             id="customer-support-header-btn"
             onClick={onOpenCustomerService || onOpenNotifications}
             title="Customer Support"
-            className="relative w-7 h-7 rounded-full bg-neutral-900 border border-neutral-700 hover:border-amber-400/50 flex items-center justify-center text-neutral-300 hover:text-amber-300 transition-colors"
+            className="relative w-7 h-7 rounded-full bg-neutral-900 border border-neutral-700 hover:border-amber-400/50 flex items-center justify-center text-neutral-300 hover:text-amber-300 transition-colors shrink-0"
           >
             <Headphones size={13} />
             <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>

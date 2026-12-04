@@ -1,55 +1,83 @@
 import React, { useState, useEffect } from 'react';
-import { Gift, Zap, Clock, Shield, Sparkles, CheckCircle2, AlertCircle, ChevronRight, Award, RefreshCw, Wallet, Coins } from 'lucide-react';
+import { Gift, Clock, Shield, Sparkles, CheckCircle2, AlertCircle, Award, RefreshCw, Wallet } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { User, VIPTier } from '../../types';
+import { User, VIPTier, CurrencyCode, PlatformCurrencyConfig } from '../../types';
 import { api, IncomeResponse } from '../../services/api';
-import { useLanguage } from '../../i18n/LanguageContext';
+import { ETB_VIP_TIERS, VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
 
 interface GrabViewProps {
   user: User | null;
   incomeData: IncomeResponse | null;
   vipTiers?: VIPTier[];
+  etbVipTiers?: VIPTier[];
+  currencyConfig?: PlatformCurrencyConfig;
+  onSwitchCurrency?: (currency: CurrencyCode) => void;
   onRefresh: () => void;
   onNavigateTab: (tab: any) => void;
 }
 
 export const GrabView: React.FC<GrabViewProps> = ({
   user,
-  vipTiers = [],
+  vipTiers = VIP_TIERS,
+  etbVipTiers = ETB_VIP_TIERS,
+  currencyConfig = DEFAULT_CURRENCY_CONFIG,
+  onSwitchCurrency,
   onRefresh,
   onNavigateTab
 }) => {
-  const { t } = useLanguage();
+  const activeCurrencyFromUser: CurrencyCode = user?.activeCurrency === 'ETB' ? 'ETB' : 'USD';
+  const [currencyMode, setCurrencyMode] = useState<CurrencyCode>(activeCurrencyFromUser);
+
+  useEffect(() => {
+    if (user?.activeCurrency === 'ETB' || user?.activeCurrency === 'USD') {
+      setCurrencyMode(user.activeCurrency);
+    }
+  }, [user?.activeCurrency]);
+
   const [grabbing, setGrabbing] = useState(false);
   const [grabProgress, setGrabProgress] = useState(0);
   const [grabStatusText, setGrabStatusText] = useState('');
   const [utcCountdown, setUtcCountdown] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; profit?: number } | null>(null);
 
-  // Unified USD/USDT Balance & Active Currency
-  const activeCurrency = user?.activeCurrency || 'USD';
-  const isUsd = true;
-  const workingBalance = user?.balance ?? user?.usdBalance ?? 0;
-  const minRequiredBalance = 10; // VIP 1 minimum qualifying amount ($10)
-  const currencyUnit = 'USDT';
-  const currentVipLevel = user?.vipLevel ?? 1;
+  const isEtb = currencyMode === 'ETB';
+  const workingBalance = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? 0);
+  const minRequiredBalance = isEtb
+    ? (currencyConfig.etbMinDeposit || 2000)
+    : (currencyConfig.usdMinDeposit || 10);
+  const currencyUnit = isEtb ? 'ETB' : 'USDT';
 
-  // USD VIP Daily Rate mapping:
-  // VIP 1: 1.9%, VIP 2: 2.5%, VIP 3: 3.0%, VIP 4: 4.0%, VIP 5: 5.0%, VIP 6: 6.0%
-  const rateMap: Record<number, number> = {
-    1: 0.019,
-    2: 0.025,
-    3: 0.03,
-    4: 0.04,
-    5: 0.05,
-    6: 0.06
-  };
-  const dailyRate = rateMap[currentVipLevel] || 0.019;
-  const estimatedDailyProfit = Number((workingBalance * dailyRate).toFixed(2));
+  const currentVipLevel = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
+  const activeTierList = isEtb
+    ? (etbVipTiers.length > 0 ? etbVipTiers : ETB_VIP_TIERS)
+    : (vipTiers.length > 0 ? vipTiers : VIP_TIERS);
+  const matchedTier = activeTierList.find(t => t.level === currentVipLevel) || activeTierList[0];
+  const dailyRate = matchedTier?.dailyRate ?? (isEtb ? 0.02 : 0.019);
+
+  // ETB VIP 5 yield base caps at 5,000,000 ETB per spec
+  const eligibleBalance = isEtb ? Math.min(workingBalance, 5000000) : workingBalance;
+  const estimatedDailyProfit = Number((eligibleBalance * dailyRate).toFixed(2));
 
   const todayUtc = new Date().toISOString().slice(0, 10);
-  const isClaimedToday = user?.lastProfitClaimDate === todayUtc;
-  const todayProfit = user?.todayVipProfit ?? (isClaimedToday ? estimatedDailyProfit : 0);
+  const isClaimedToday = isEtb
+    ? user?.lastProfitClaimDate_ETB === todayUtc
+    : user?.lastProfitClaimDate_USD === todayUtc;
+  const todayProfit = isEtb
+    ? (user?.todayEtbProfit ?? (isClaimedToday ? estimatedDailyProfit : 0))
+    : (user?.todayUsdProfit ?? user?.todayVipProfit ?? (isClaimedToday ? estimatedDailyProfit : 0));
+
+  const handleToggleCurrency = (next: CurrencyCode) => {
+    setCurrencyMode(next);
+    setFeedback(null);
+    if (onSwitchCurrency) {
+      onSwitchCurrency(next);
+    }
+  };
+
+  const formatVal = (val: number) => {
+    const str = val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return isEtb ? `${str} ETB` : `$${str} USDT`;
+  };
 
   // Live UTC Countdown to next 00:00:00 UTC reset
   useEffect(() => {
@@ -73,7 +101,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
     if (isClaimedToday) {
       setFeedback({
         type: 'error',
-        message: `You have already completed today's Grab (UTC ${todayUtc}). Next Grab unlocks in ${utcCountdown} (at 00:00:00 UTC).`
+        message: `You have already completed today's ${currencyMode} Grab (UTC ${todayUtc}). Next ${currencyMode} Grab unlocks in ${utcCountdown} (at 00:00:00 UTC).`
       });
       return;
     }
@@ -81,7 +109,9 @@ export const GrabView: React.FC<GrabViewProps> = ({
     if (workingBalance < minRequiredBalance) {
       setFeedback({
         type: 'error',
-        message: `Minimum balance required to perform Grab is $10.00 USDT (VIP 1). Please recharge your wallet.`
+        message: isEtb
+          ? `Minimum balance required to perform ETB Grab is ${minRequiredBalance.toLocaleString()} ETB (ETB VIP 1). Please deposit ETB.`
+          : `Minimum balance required to perform USD Grab is $${minRequiredBalance.toFixed(2)} USDT (VIP 1). Please recharge your USD wallet.`
       });
       return;
     }
@@ -91,17 +121,16 @@ export const GrabView: React.FC<GrabViewProps> = ({
     setGrabStatusText(`Connecting to live concert ${currencyUnit} revenue pool...`);
     setFeedback(null);
 
-    // Step 1: Matching animation
     await new Promise(r => setTimeout(r, 450));
     setGrabProgress(45);
-    setGrabStatusText(`Matching VIP ${currentVipLevel} revenue order (${(dailyRate * 100).toFixed(1)}%)...`);
+    setGrabStatusText(`Matching ${isEtb ? 'ETB ' : ''}VIP ${currentVipLevel} revenue order (${(dailyRate * 100).toFixed(1)}%)...`);
 
     await new Promise(r => setTimeout(r, 450));
     setGrabProgress(80);
     setGrabStatusText(`Allocating daily compound yield to your ${currencyUnit} balance...`);
 
     try {
-      const res = await api.grab(activeCurrency);
+      const res = await api.grab(currencyMode);
       setGrabProgress(100);
       setGrabStatusText('Grab completed successfully!');
 
@@ -109,14 +138,16 @@ export const GrabView: React.FC<GrabViewProps> = ({
         particleCount: 100,
         spread: 75,
         origin: { y: 0.6 },
-        colors: ['#F59E0B', '#10B981', '#EAB308', '#EF4444', '#FFD700', '#3B82F6']
+        colors: isEtb
+          ? ['#10B981', '#34D399', '#F59E0B', '#EAB308']
+          : ['#F59E0B', '#10B981', '#EAB308', '#EF4444', '#FFD700']
       });
 
       const profitEarned = res.totalProfit || estimatedDailyProfit;
       setFeedback({
         type: 'success',
         profit: profitEarned,
-        message: `Grab Order Completed! Successfully earned +${profitEarned.toFixed(2)} ${currencyUnit} daily VIP ${currentVipLevel} income. Your ${currencyUnit} balance has been compounded!`
+        message: `Grab Order Completed! Earned +${profitEarned.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currencyUnit} daily ${isEtb ? 'ETB ' : ''}VIP ${currentVipLevel} income. Your ${currencyUnit} balance has been compounded!`
       });
 
       onRefresh();
@@ -131,39 +162,78 @@ export const GrabView: React.FC<GrabViewProps> = ({
     }
   };
 
-  const vipTable = [
-    { level: 1, range: '$30 – $499 USDT', members: '0 required', rate: '1.9%' },
-    { level: 2, range: '$500 – $1,999 USDT', members: '3 valid direct members', rate: '2.5%' },
-    { level: 3, range: '$2,000 – $4,999 USDT', members: '5 valid direct members', rate: '3.0%' },
-    { level: 4, range: '$5,000 – $20,000 USDT', members: '10 valid direct members', rate: '4.0%' },
-    { level: 5, range: '$20,000 – $50,000 USDT', members: '20 valid direct members', rate: '5.0%' },
-    { level: 6, range: '$50,000 – $500,000 USDT', members: '50 valid direct members', rate: '6.0%' }
-  ];
-
   return (
     <div id="grab-view-container" className="pb-28 space-y-4">
-      {/* 1. Top Header Banner - HBO JAMBASE MUSIC VIP GRAB */}
-      <div className="relative overflow-hidden rounded-3xl border p-5 shadow-2xl transition-all bg-gradient-to-br from-[#1c0808] via-[#140b0f] to-[#0c0d12] border-amber-500/50 shadow-red-950/40">
+      {/* Independent USD | ETB Currency Workspace Toggle */}
+      <div className="grid grid-cols-2 gap-1.5 p-1 bg-neutral-900 rounded-2xl border border-neutral-800 text-xs font-black">
+        <button
+          type="button"
+          id="grab-system-usd-btn"
+          onClick={() => handleToggleCurrency('USD')}
+          className={`py-2 rounded-xl transition-all ${
+            !isEtb
+              ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-white border border-[#E5A93C]/50'
+              : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          USD Grab (VIP {user?.vipLevel ?? 1})
+        </button>
+        <button
+          type="button"
+          id="grab-system-etb-btn"
+          onClick={() => handleToggleCurrency('ETB')}
+          className={`py-2 rounded-xl transition-all ${
+            isEtb
+              ? 'bg-gradient-to-r from-emerald-700 to-emerald-600 text-white border border-emerald-400/50'
+              : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          ETB Grab (ETB VIP {user?.etbVipLevel ?? 1})
+        </button>
+      </div>
+
+      {/* 1. Top Header Banner */}
+      <div
+        className={`relative overflow-hidden rounded-3xl border p-5 shadow-2xl transition-all ${
+          isEtb
+            ? 'bg-gradient-to-br from-[#071f17] via-[#0b1514] to-[#0c0d12] border-emerald-500/50 shadow-emerald-950/40'
+            : 'bg-gradient-to-br from-[#1c0808] via-[#140b0f] to-[#0c0d12] border-amber-500/50 shadow-red-950/40'
+        }`}
+      >
         <div className="relative z-10 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl border flex items-center justify-center shadow-lg bg-gradient-to-tr from-red-700 via-red-600 to-amber-600 border-amber-400/60 shadow-red-900/50">
+            <div
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shadow-lg ${
+                isEtb
+                  ? 'bg-gradient-to-tr from-emerald-700 to-emerald-500 border-emerald-300/60'
+                  : 'bg-gradient-to-tr from-red-700 via-red-600 to-amber-600 border-amber-400/60 shadow-red-900/50'
+              }`}
+            >
               <Gift size={24} className="text-amber-200 animate-pulse" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-white tracking-wide">VIP EXCLUSIVE GRAB</h2>
-                <span className="px-2 py-0.5 rounded-full bg-red-900/80 border border-amber-500/60 text-amber-300 text-[10px] font-extrabold uppercase">
-                  VIP {currentVipLevel}
+                <h2 className="text-base font-black text-white tracking-wide">
+                  {isEtb ? 'ETB VIP GRAB' : 'VIP EXCLUSIVE GRAB'}
+                </h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase ${
+                    isEtb
+                      ? 'bg-emerald-900/80 border-emerald-400/60 text-emerald-200'
+                      : 'bg-red-900/80 border-amber-500/60 text-amber-300'
+                  }`}
+                >
+                  {isEtb ? `ETB VIP ${currentVipLevel}` : `VIP ${currentVipLevel}`}
                 </span>
               </div>
               <p className="text-xs text-amber-200/80 mt-0.5 font-medium">
-                Exclusive daily member income system
+                {isEtb ? 'Independent Ethiopian Birr Daily Yield' : 'Exclusive daily USD member income system'}
               </p>
             </div>
           </div>
           <div className="text-right">
             <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider block">Daily Rate</span>
-            <span className="text-sm font-black text-amber-400">
+            <span className={`text-sm font-black ${isEtb ? 'text-emerald-300' : 'text-amber-400'}`}>
               {(dailyRate * 100).toFixed(1)}%
             </span>
           </div>
@@ -173,22 +243,22 @@ export const GrabView: React.FC<GrabViewProps> = ({
         <div className="mt-4 grid grid-cols-2 gap-2 text-left">
           <div className="p-3 rounded-2xl bg-black/60 border border-neutral-800/80">
             <span className="text-[10px] font-semibold text-neutral-400 block">
-              Active USDT Working Balance
+              Active {currencyUnit} Working Balance
             </span>
-            <span className="text-base font-black text-amber-300 mt-0.5 block">
-              ${workingBalance.toFixed(2)} USDT
+            <span className={`text-base font-black mt-0.5 block ${isEtb ? 'text-emerald-300' : 'text-amber-300'}`}>
+              {formatVal(workingBalance)}
             </span>
             <span className="text-[9px] text-neutral-400 mt-0.5 block">
-              Min. Required: $10.00 USDT (VIP 1)
+              Min. Required: {isEtb ? `${minRequiredBalance.toLocaleString()} ETB` : `$${minRequiredBalance.toFixed(2)} USDT`}
             </span>
           </div>
           <div className="p-3 rounded-2xl bg-black/60 border border-neutral-800/80">
-            <span className="text-[10px] font-semibold text-neutral-400 block">Today's Grab Income</span>
+            <span className="text-[10px] font-semibold text-neutral-400 block">Today's {currencyMode} Income</span>
             <span className={`text-base font-black mt-0.5 block ${todayProfit > 0 ? 'text-green-400' : 'text-neutral-400'}`}>
-              {todayProfit > 0 ? `+$${todayProfit.toFixed(2)}` : '$0.00 USDT'}
+              {todayProfit > 0 ? `+${formatVal(todayProfit)}` : formatVal(0)}
             </span>
             <span className="text-[9px] text-neutral-400 mt-0.5 block">
-              Compounded to USDT Balance
+              Compounded to {currencyUnit} Balance
             </span>
           </div>
         </div>
@@ -199,7 +269,9 @@ export const GrabView: React.FC<GrabViewProps> = ({
         <div
           className={`p-3.5 rounded-2xl border text-xs flex items-center gap-3 animate-in fade-in duration-200 ${
             feedback.type === 'success'
-              ? 'bg-red-950/70 border-amber-500/60 text-amber-200 shadow-lg shadow-red-950/50'
+              ? isEtb
+                ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
+                : 'bg-red-950/70 border-amber-500/60 text-amber-200 shadow-lg shadow-red-950/50'
               : 'bg-red-950/80 border-red-500/60 text-red-200 shadow-lg shadow-red-950/50'
           }`}
         >
@@ -217,33 +289,30 @@ export const GrabView: React.FC<GrabViewProps> = ({
       {/* 2. Interactive Main Grab Core Card */}
       <div className="relative overflow-hidden rounded-3xl bg-[#121319] border border-neutral-800/90 p-6 text-center shadow-xl">
         <div className="max-w-xs mx-auto space-y-4">
-          {/* Status Badge */}
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-xs font-semibold text-neutral-300">
-            <Clock size={13} className="text-amber-400" />
-            <span>UTC Reset in: <strong className="font-mono text-amber-400">{utcCountdown}</strong></span>
+            <Clock size={13} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
+            <span>UTC Reset in: <strong className={`font-mono ${isEtb ? 'text-emerald-400' : 'text-amber-400'}`}>{utcCountdown}</strong></span>
           </div>
 
-          {/* Grab Action Hub */}
           <div className="py-2 flex flex-col items-center justify-center">
             {isClaimedToday ? (
               <div className="relative">
                 <div className="w-36 h-36 rounded-full bg-gradient-to-tr from-red-950 via-neutral-900 to-amber-950/40 border-2 border-amber-500/40 flex flex-col items-center justify-center p-4 text-center shadow-inner">
-                  <CheckCircle2 size={40} className="text-amber-400 mb-1" />
-                  <span className="text-xs font-black text-white">Grab Completed</span>
-                  <span className="text-[10px] text-amber-300 font-semibold mt-0.5">
-                    +${(todayProfit || estimatedDailyProfit).toFixed(2)} USDT
+                  <CheckCircle2 size={40} className={isEtb ? 'text-emerald-400 mb-1' : 'text-amber-400 mb-1'} />
+                  <span className="text-xs font-black text-white">{currencyMode} Grab Completed</span>
+                  <span className={`text-[10px] font-semibold mt-0.5 ${isEtb ? 'text-emerald-300' : 'text-amber-300'}`}>
+                    +{formatVal(todayProfit || estimatedDailyProfit)}
                   </span>
                 </div>
                 <div className="mt-3">
-                  <span className="text-xs text-neutral-400 block font-medium">Daily Quota: 1/1 Completed</span>
+                  <span className="text-xs text-neutral-400 block font-medium">Daily {currencyMode} Quota: 1/1 Completed</span>
                   <p className="text-[11px] text-neutral-500 mt-1">
-                    Next daily Grab unlocks at 00:00:00 UTC ({utcCountdown})
+                    Next {currencyMode} Grab unlocks at 00:00:00 UTC ({utcCountdown})
                   </p>
                 </div>
               </div>
             ) : (
               <div className="relative flex flex-col items-center">
-                {/* Glowing Grab Button */}
                 <button
                   id="main-grab-action-btn"
                   onClick={handleStartGrab}
@@ -253,11 +322,11 @@ export const GrabView: React.FC<GrabViewProps> = ({
                       ? 'bg-neutral-800/80 border-2 border-neutral-700 opacity-80 cursor-not-allowed text-neutral-400'
                       : grabbing
                       ? 'bg-gradient-to-br from-red-800 to-amber-700 border-2 border-amber-400 animate-pulse text-white'
+                      : isEtb
+                      ? 'bg-gradient-to-br from-emerald-700 via-emerald-600 to-amber-500 border-4 border-emerald-300/80 hover:scale-105 text-white cursor-pointer'
                       : 'bg-gradient-to-br from-[#DC2626] via-[#B91C1C] to-[#E5A93C] border-4 border-amber-400/90 hover:border-amber-300 hover:scale-105 shadow-red-900/60 text-white cursor-pointer'
                   }`}
                 >
-                  <span className="absolute -inset-1 rounded-full bg-gradient-to-r from-red-600 to-amber-500 opacity-40 group-hover:opacity-75 blur-sm transition-opacity pointer-events-none" />
-
                   <div className="relative z-10 flex flex-col items-center">
                     {grabbing ? (
                       <>
@@ -268,7 +337,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
                     ) : (
                       <>
                         <Gift size={36} className="text-amber-200 mb-1 group-hover:scale-110 transition-transform" />
-                        <span className="text-sm font-black tracking-wider text-white">GRAB NOW</span>
+                        <span className="text-sm font-black tracking-wider text-white">GRAB {currencyMode}</span>
                         <span className="text-[10px] font-bold text-amber-200/90 mt-0.5">
                           {(dailyRate * 100).toFixed(1)}% Return
                         </span>
@@ -286,14 +355,19 @@ export const GrabView: React.FC<GrabViewProps> = ({
                 {workingBalance < minRequiredBalance && (
                   <div className="mt-3 space-y-2">
                     <p className="text-xs text-red-400 font-semibold leading-snug">
-                      USDT balance (${workingBalance.toFixed(2)}) is below the $10.00 USDT minimum requirement (VIP 1).
+                      {currencyUnit} balance ({formatVal(workingBalance)}) is below the{' '}
+                      {isEtb ? `${minRequiredBalance.toLocaleString()} ETB` : `$${minRequiredBalance.toFixed(2)} USDT`} minimum requirement.
                     </p>
                     <button
                       onClick={() => onNavigateTab('finance')}
-                      className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-red-700 to-red-600 hover:from-red-600 text-white text-xs font-bold shadow-md flex items-center gap-1.5 mx-auto"
+                      className={`px-4 py-1.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-1.5 mx-auto ${
+                        isEtb
+                          ? 'bg-gradient-to-r from-emerald-700 to-emerald-600'
+                          : 'bg-gradient-to-r from-red-700 to-red-600'
+                      }`}
                     >
                       <Wallet size={13} />
-                      Recharge USDT
+                      {isEtb ? 'Deposit ETB (CBE)' : 'Recharge USDT'}
                     </button>
                   </div>
                 )}
@@ -302,7 +376,8 @@ export const GrabView: React.FC<GrabViewProps> = ({
           </div>
 
           <p className="text-[11px] text-neutral-400 leading-relaxed">
-            Grab is the only source of member income. Profit is calculated strictly on your active <strong>USDT</strong> balance according to your VIP rate and compounds daily.
+            Profit is calculated strictly on your active <strong>{currencyUnit}</strong> balance according to your{' '}
+            {isEtb ? 'ETB VIP' : 'USD VIP'} rate and compounds daily in <strong>{currencyUnit}</strong> only.
           </p>
         </div>
       </div>
@@ -311,49 +386,69 @@ export const GrabView: React.FC<GrabViewProps> = ({
       <div className="rounded-3xl bg-[#121319] border border-neutral-800/90 p-4 space-y-3">
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
-            <Award size={16} className="text-amber-400" />
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-white">VIP Daily Rate Rules</h3>
+            <Award size={16} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-white">
+              {isEtb ? 'ETB VIP Package Ranges' : 'USD VIP Daily Rate Rules'}
+            </h3>
           </div>
           <span className="text-[10px] text-neutral-400 font-semibold">Daily Compounding</span>
         </div>
 
         <div className="space-y-2">
-          {vipTable.map((tier) => {
+          {activeTierList.map((tier, idx) => {
             const isCurrent = tier.level === currentVipLevel;
+            const rangeStr = isEtb
+              ? idx < activeTierList.length - 1
+                ? `${tier.minBalance.toLocaleString()} – ${(tier.maxBalance - 1).toLocaleString()} ETB`
+                : `${tier.minBalance.toLocaleString()} – ${tier.maxBalance.toLocaleString()} ETB`
+              : `$${tier.minBalance.toLocaleString()} – $${tier.maxBalance.toLocaleString()} USDT`;
+
             return (
               <div
                 key={tier.level}
                 className={`p-3 rounded-2xl flex items-center justify-between transition-all ${
                   isCurrent
-                    ? 'bg-gradient-to-r from-red-950/60 to-[#181116] border border-amber-500/60 shadow-md shadow-red-950/30'
+                    ? isEtb
+                      ? 'bg-gradient-to-r from-emerald-950/60 to-[#111816] border border-emerald-500/60 shadow-md'
+                      : 'bg-gradient-to-r from-red-950/60 to-[#181116] border border-amber-500/60 shadow-md shadow-red-950/30'
                     : 'bg-neutral-900/60 border border-neutral-800/60'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <span className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${
-                    isCurrent
-                      ? 'bg-gradient-to-tr from-red-600 to-amber-600 text-white border border-amber-400'
-                      : 'bg-neutral-800 text-neutral-300'
-                  }`}>
+                  <span
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${
+                      isCurrent
+                        ? isEtb
+                          ? 'bg-emerald-600 text-white border border-emerald-300'
+                          : 'bg-gradient-to-tr from-red-600 to-amber-600 text-white border border-amber-400'
+                        : 'bg-neutral-800 text-neutral-300'
+                    }`}
+                  >
                     {tier.level}
                   </span>
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-white">VIP {tier.level}</span>
+                      <span className="text-xs font-bold text-white">{tier.name}</span>
                       {isCurrent && (
-                        <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-extrabold uppercase border border-amber-500/40">
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase border ${
+                            isEtb
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          }`}
+                        >
                           Current Tier
                         </span>
                       )}
                     </div>
                     <span className="text-[10px] text-neutral-400 block mt-0.5">
-                      {tier.range} • {tier.members}
+                      {rangeStr} • {tier.minDirectMembers > 0 ? `${tier.minDirectMembers} valid direct` : 'Automatic by ETB balance'}
                     </span>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className={`text-sm font-black ${isCurrent ? 'text-amber-400' : 'text-neutral-300'}`}>
-                    {tier.rate}
+                  <span className={`text-sm font-black ${isCurrent ? (isEtb ? 'text-emerald-300' : 'text-amber-400') : 'text-neutral-300'}`}>
+                    {(tier.dailyRate * 100).toFixed(1)}%
                   </span>
                   <span className="text-[9px] text-neutral-500 block">Daily</span>
                 </div>
@@ -363,20 +458,27 @@ export const GrabView: React.FC<GrabViewProps> = ({
         </div>
       </div>
 
-      {/* 4. Grab Platform Rules */}
+      {/* 4. Platform Rules */}
       <div className="rounded-3xl bg-[#121319] border border-neutral-800/90 p-4 space-y-2.5 text-xs text-neutral-300">
         <div className="flex items-center gap-2 text-white font-bold pb-1 border-b border-neutral-800">
-          <Shield size={15} className="text-amber-400" />
-          <span>USD/USDT VIP Grab System Rules</span>
+          <Shield size={15} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
+          <span>{isEtb ? 'Ethiopian Birr (ETB) VIP Grab Rules' : 'USD/USDT VIP Grab System Rules'}</span>
         </div>
-        <ul className="space-y-1.5 text-[11px] text-neutral-400 leading-relaxed list-disc list-inside">
-          <li><strong className="text-neutral-200">Exclusive Income:</strong> Grab is the ONLY source of member income.</li>
-          <li><strong className="text-neutral-200">Crypto Operations:</strong> Deposits and withdrawals are processed exclusively via USDT (TRC20 / BEP20).</li>
-          <li><strong className="text-neutral-200">VIP Thresholds:</strong> VIP 1 starts at $10 USDT (1.9% daily). Higher tiers require qualifying balance and valid direct members.</li>
-          <li><strong className="text-neutral-200">Daily Cycle:</strong> 1 Grab task available per UTC day (resets 00:00:00 UTC).</li>
-          <li><strong className="text-neutral-200">Compounding:</strong> Profit is calculated on active balance and credited directly each day.</li>
-          <li><strong className="text-neutral-200">Team Commission:</strong> Uplines earn commissions from direct team Grab income (Tier 1: 16%, Tier 2: 8%, Tier 3: 4%).</li>
-        </ul>
+        {isEtb ? (
+          <ul className="space-y-1.5 text-[11px] text-neutral-400 leading-relaxed list-disc list-inside">
+            <li><strong className="text-neutral-200">Strict ETB Isolation:</strong> ETB investments earn daily compound profit strictly in ETB and never mix with USD.</li>
+            <li><strong className="text-neutral-200">Non-Overlapping ETB VIP Boundaries:</strong> VIP 1 (2k–99.9k), VIP 2 (100k–249.9k), VIP 3 (250k–499.9k), VIP 4 (500k–1.99M), VIP 5 (2M–5M ETB).</li>
+            <li><strong className="text-neutral-200">Daily Cycle:</strong> 1 ETB Grab available per UTC day (resets 00:00:00 UTC).</li>
+            <li><strong className="text-neutral-200">Team Commission:</strong> ETB Team rebates (16% Tier A, 8% Tier B, 4% Tier C) credit directly in ETB.</li>
+          </ul>
+        ) : (
+          <ul className="space-y-1.5 text-[11px] text-neutral-400 leading-relaxed list-disc list-inside">
+            <li><strong className="text-neutral-200">Exclusive Income:</strong> Grab is the ONLY source of daily VIP compound income.</li>
+            <li><strong className="text-neutral-200">Crypto Operations:</strong> USD deposits and withdrawals operate exclusively via USDT (TRC20 / BEP20).</li>
+            <li><strong className="text-neutral-200">VIP Thresholds:</strong> VIP 1 starts at $10 USDT (1.9% daily). Higher tiers require qualifying balance and valid direct members.</li>
+            <li><strong className="text-neutral-200">Daily Cycle:</strong> 1 USD Grab task available per UTC day (resets 00:00:00 UTC).</li>
+          </ul>
+        )}
       </div>
     </div>
   );

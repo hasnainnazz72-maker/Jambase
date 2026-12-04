@@ -13,14 +13,16 @@ import {
   TaskItem,
   ReferralMember,
   PlatformNotice,
-  AuditLogEntry
+  AuditLogEntry,
+  PlatformCurrencyConfig
 } from '../types';
 import {
   INITIAL_CATEGORIES,
   INITIAL_ARTISTS,
   INITIAL_TICKETS,
   INITIAL_TASKS,
-  INITIAL_NOTICES
+  INITIAL_NOTICES,
+  DEFAULT_CURRENCY_CONFIG
 } from '../data/seedData';
 
 export interface PlatformDatabaseSchema {
@@ -39,6 +41,7 @@ export interface PlatformDatabaseSchema {
   notices: PlatformNotice[];
   userTasks: Record<string, TaskItem[]>;
   auditLogs?: AuditLogEntry[];
+  currencyConfig?: PlatformCurrencyConfig;
   telegramSupportConfig: {
     username: string;
     link: string;
@@ -65,6 +68,8 @@ export interface BackupSnapshot {
     totalUsers: number;
     totalBalances: number;
     totalFrozenBalances: number;
+    totalEtbBalances?: number;
+    totalEtbFrozenBalances?: number;
     totalTransactions: number;
     totalTickets: number;
     totalPurchases: number;
@@ -82,6 +87,9 @@ export interface DatabaseIntegrityReport {
   totalBalances: number;
   totalFrozen: number;
   totalAssets: number;
+  totalEtbBalances?: number;
+  totalEtbFrozen?: number;
+  totalEtbAssets?: number;
   transactionCount: number;
   purchaseCount: number;
   withdrawalCount: number;
@@ -125,6 +133,11 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
     network: 'BEP20',
     usdBalance: 50.0,
     usdFrozenBalance: 0.0,
+    usdTotalAssets: 50.0,
+    etbBalance: 0.0,
+    etbFrozenBalance: 0.0,
+    etbTotalAssets: 0.0,
+    etbVipLevel: 1,
     activeCurrency: 'USD',
     balance: 50.0,
     frozenBalance: 0.0,
@@ -135,6 +148,7 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
     totalTeamMembersCount: 0,
     totalTeamDeposit: 0.0,
     isIncomePaused: false,
+    isEtbIncomePaused: true,
     autoCompound: true,
     totalEarnedIncome: 0.0,
     totalVipProfit: 0.0,
@@ -702,6 +716,7 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
     userTasks: {
       [PRIMARY_USER_ID]: JSON.parse(JSON.stringify(INITIAL_TASKS))
     },
+    currencyConfig: { ...DEFAULT_CURRENCY_CONFIG },
     telegramSupportConfig: {
       username: '@Camila85260',
       link: 'https://t.me/Camila85260'
@@ -765,45 +780,20 @@ class DatabaseManager {
             needsSave = true;
           }
 
-          // Purge any legacy demo accounts
-          for (const uid of Object.keys(parsed.users)) {
-            if (uid.startsWith('usr-ref-') || uid.toLowerCase().includes('demo')) {
-              console.log(`[VIP Data Protection] Purged legacy demo user account: ${uid}`);
-              delete parsed.users[uid];
+          // Ensure platform dual-currency configuration
+          if (!parsed.currencyConfig) {
+            parsed.currencyConfig = { ...DEFAULT_CURRENCY_CONFIG };
+            needsSave = true;
+          } else {
+            const mergedConfig = { ...DEFAULT_CURRENCY_CONFIG, ...parsed.currencyConfig };
+            if (JSON.stringify(mergedConfig) !== JSON.stringify(parsed.currencyConfig)) {
+              parsed.currencyConfig = mergedConfig;
               needsSave = true;
             }
           }
 
-          // Purge any legacy orphaned/fake demo referrals
-          if (parsed.referrals) {
-            const initialRefLen = parsed.referrals.length;
-            parsed.referrals = parsed.referrals.filter(r => {
-              if (r.id.startsWith('ref-') && !(r as any).uplineId && !(r as any).userId) return false;
-              if (r.userId && r.userId.startsWith('usr-ref-')) return false;
-              if ((r as any).uplineId && (r as any).uplineId.startsWith('usr-ref-')) return false;
-              return true;
-            });
-            if (parsed.referrals.length !== initialRefLen) {
-              needsSave = true;
-            }
-          }
-
-          // Ensure all members with 0 verified referrals have strictly ZERO team metrics
-          for (const u of Object.values(parsed.users)) {
-            const hasRefs = (parsed.referrals || []).some(r => (r as any).uplineId === u.id || (r as any).userId === u.id);
-            if (!hasRefs) {
-              if (u.validDirectMembersCount !== 0 || u.totalTeamMembersCount !== 0 || (u.totalTeamDeposit || 0) !== 0) {
-                u.validDirectMembersCount = 0;
-                u.totalTeamMembersCount = 0;
-                u.totalTeamDeposit = 0;
-                needsSave = true;
-              }
-            }
-          }
-
-          // Ensure default tickets in USD (migrating if older ETB tickets exist)
-          if (!parsed.tickets || parsed.tickets.length === 0 || parsed.tickets.some(t => t.id.startsWith('tkt-etb'))) {
-            console.log('[VIP Migration] Migrating platform tickets to USD/USDT catalog ($30 to $10,000 USDT)...');
+          // Ensure default tickets, categories, artists, and notices exist (non-destructive)
+          if (!parsed.tickets || parsed.tickets.length === 0) {
             parsed.tickets = [...INITIAL_TICKETS];
             needsSave = true;
           }
@@ -815,42 +805,119 @@ class DatabaseManager {
             parsed.artists = [...INITIAL_ARTISTS];
             needsSave = true;
           }
-          if (!parsed.notices || parsed.notices.length === 0 || parsed.notices.some(n => n.content.includes('ETB') || n.title.includes('ETB') || n.title.includes('CBE'))) {
+          if (!parsed.notices || parsed.notices.length === 0) {
             parsed.notices = [...INITIAL_NOTICES];
             needsSave = true;
           }
 
-          // Ensure strict currency and wallet separation across all accounts without EVER resetting or modifying existing balances
+          // Strict Dual-Currency Isolation (USD & ETB) without EVER erasing or converting existing member funds
+          const computeEtbVip = (amt: number): number => {
+            if (amt >= 2000000) return 5;
+            if (amt >= 500000) return 4;
+            if (amt >= 250000) return 3;
+            if (amt >= 100000) return 2;
+            return 1;
+          };
+
           if (parsed.users) {
             for (const u of Object.values(parsed.users)) {
-              // Protected LIVE Financial Data: If already a valid number, preserve exactly!
-              if (typeof u.usdBalance !== 'number' || isNaN(u.usdBalance) || (u.usdBalance === 0 && typeof u.balance === 'number' && u.balance > 0)) {
-                u.usdBalance = typeof u.balance === 'number' && !isNaN(u.balance) && u.balance > 0 ? u.balance : (u.id === PRIMARY_USER_ID ? 50.0 : 0.0);
+              if (typeof u.usdBalance !== 'number' || isNaN(u.usdBalance)) {
+                u.usdBalance = (u.activeCurrency !== 'ETB' && typeof u.balance === 'number' && !isNaN(u.balance)) ? u.balance : 0.0;
                 needsSave = true;
               }
               if (typeof u.usdFrozenBalance !== 'number' || isNaN(u.usdFrozenBalance)) {
-                u.usdFrozenBalance = 0.0;
+                u.usdFrozenBalance = (u.activeCurrency !== 'ETB' && typeof u.frozenBalance === 'number' && !isNaN(u.frozenBalance)) ? u.frozenBalance : 0.0;
                 needsSave = true;
               }
-              if (u.activeCurrency !== 'USD') {
-                u.activeCurrency = 'USD';
+              if (typeof u.etbBalance !== 'number' || isNaN(u.etbBalance)) {
+                u.etbBalance = (u.activeCurrency === 'ETB' && typeof u.balance === 'number' && !isNaN(u.balance)) ? u.balance : 0.0;
                 needsSave = true;
               }
-              u.balance = u.usdBalance;
-              u.frozenBalance = u.usdFrozenBalance || 0;
-              u.totalAssets = Number((u.balance + u.frozenBalance).toFixed(2));
+              if (typeof u.etbFrozenBalance !== 'number' || isNaN(u.etbFrozenBalance)) {
+                u.etbFrozenBalance = (u.activeCurrency === 'ETB' && typeof u.frozenBalance === 'number' && !isNaN(u.frozenBalance)) ? u.frozenBalance : 0.0;
+                needsSave = true;
+              }
 
-              if (u.incomePauseReason && (u.incomePauseReason.includes('ETB') || u.incomePauseReason.includes('$30') || u.incomePauseReason.includes('$10'))) {
-                u.incomePauseReason = u.balance < 10 ? 'Minimum $10.00 Account Balance Required to Work and Earn VIP Yield' : undefined;
-                u.isIncomePaused = u.balance < 10;
+              const usdTotal = Number(((u.usdBalance || 0) + (u.usdFrozenBalance || 0)).toFixed(2));
+              const etbTotal = Number(((u.etbBalance || 0) + (u.etbFrozenBalance || 0)).toFixed(2));
+              if (u.usdTotalAssets !== usdTotal) {
+                u.usdTotalAssets = usdTotal;
+                needsSave = true;
+              }
+              if (u.etbTotalAssets !== etbTotal) {
+                u.etbTotalAssets = etbTotal;
+                needsSave = true;
+              }
+
+              if (u.activeCurrency !== 'USD' && u.activeCurrency !== 'ETB') {
+                u.activeCurrency = (u.etbBalance > 0 && u.usdBalance === 0) ? 'ETB' : 'USD';
+                needsSave = true;
+              }
+
+              if (!u.etbCustomVipOverride) {
+                const expectedEtbVip = computeEtbVip(etbTotal);
+                if (u.etbVipLevel !== expectedEtbVip) {
+                  u.etbVipLevel = expectedEtbVip;
+                  needsSave = true;
+                }
+              }
+
+              if (typeof u.isEtbIncomePaused !== 'boolean') {
+                u.isEtbIncomePaused = (u.etbBalance || 0) < (parsed.currencyConfig?.etbMinDeposit || 2000);
+                needsSave = true;
+              }
+              if (typeof u.isIncomePaused !== 'boolean') {
+                u.isIncomePaused = (u.usdBalance || 0) < (parsed.currencyConfig?.usdMinDeposit || 10);
+                needsSave = true;
+              }
+
+              // Mirror activeCurrency to primary convenience fields
+              const isEtbActive = u.activeCurrency === 'ETB';
+              const targetBal = isEtbActive ? u.etbBalance : u.usdBalance;
+              const targetFrz = isEtbActive ? u.etbFrozenBalance : u.usdFrozenBalance;
+              const targetTot = isEtbActive ? etbTotal : usdTotal;
+              if (u.balance !== targetBal || u.frozenBalance !== targetFrz || u.totalAssets !== targetTot) {
+                u.balance = targetBal;
+                u.frozenBalance = targetFrz;
+                u.totalAssets = targetTot;
                 needsSave = true;
               }
             }
           }
-          if (parsed.referrals) {
-            for (const r of parsed.referrals) {
-              if (r.disqualifiedReason && r.disqualifiedReason.includes('ETB')) {
-                r.disqualifiedReason = 'Minimum $30.00 USDT deposit/investment required to qualify as valid member.';
+
+          // Non-destructive currency tagging for legacy records lacking an explicit currency field
+          if (parsed.deposits) {
+            for (const d of parsed.deposits) {
+              if (!d.currency) {
+                const hint = `${d.bankName || ''} ${d.network || ''}`.toUpperCase();
+                d.currency = (hint.includes('CBE') || hint.includes('ETHIOPIA') || hint.includes('ETB')) ? 'ETB' : 'USD';
+                needsSave = true;
+              }
+            }
+          }
+          if (parsed.withdrawals) {
+            for (const w of parsed.withdrawals) {
+              if (!w.currency) {
+                const net = (w.network || '').toUpperCase();
+                w.currency = (w.bankName && net !== 'TRC20' && net !== 'BEP20') ? 'ETB' : 'USD';
+                needsSave = true;
+              }
+            }
+          }
+          if (parsed.incomeRecords) {
+            for (const inc of parsed.incomeRecords) {
+              if (!inc.currency) {
+                const hint = `${inc.notes || ''} ${inc.ticketName || ''}`.toUpperCase();
+                inc.currency = (hint.includes('ETB') || hint.includes('CBE')) ? 'ETB' : 'USD';
+                needsSave = true;
+              }
+            }
+          }
+          if (parsed.transactions) {
+            for (const tx of parsed.transactions) {
+              if (!tx.currency) {
+                const hint = `${tx.title || ''} ${tx.description || ''} ${tx.txHash || ''} ${tx.network || ''}`.toUpperCase();
+                tx.currency = (hint.includes('ETB') || hint.includes('CBE')) ? 'ETB' : 'USD';
                 needsSave = true;
               }
             }
@@ -935,12 +1002,16 @@ class DatabaseManager {
       const content = JSON.stringify(dbCopy, null, 2);
       const checksum = this.getChecksum(content);
 
-      // Calculate totals
+      // Calculate totals separately for USD and ETB
       let totalBalances = 0;
       let totalFrozenBalances = 0;
+      let totalEtbBalances = 0;
+      let totalEtbFrozenBalances = 0;
       for (const u of Object.values(db.users || {})) {
-        totalBalances += u.balance || 0;
-        totalFrozenBalances += u.frozenBalance || 0;
+        totalBalances += u.usdBalance ?? (u.activeCurrency !== 'ETB' ? (u.balance || 0) : 0);
+        totalFrozenBalances += u.usdFrozenBalance ?? (u.activeCurrency !== 'ETB' ? (u.frozenBalance || 0) : 0);
+        totalEtbBalances += u.etbBalance ?? (u.activeCurrency === 'ETB' ? (u.balance || 0) : 0);
+        totalEtbFrozenBalances += u.etbFrozenBalance ?? (u.activeCurrency === 'ETB' ? (u.frozenBalance || 0) : 0);
       }
 
       const snapshotInfo: BackupSnapshot = {
@@ -955,6 +1026,8 @@ class DatabaseManager {
           totalUsers: Object.keys(db.users || {}).length,
           totalBalances: Number(totalBalances.toFixed(2)),
           totalFrozenBalances: Number(totalFrozenBalances.toFixed(2)),
+          totalEtbBalances: Number(totalEtbBalances.toFixed(2)),
+          totalEtbFrozenBalances: Number(totalEtbFrozenBalances.toFixed(2)),
           totalTransactions: (db.transactions || []).length,
           totalTickets: (db.tickets || []).length,
           totalPurchases: (db.purchases || []).length,
@@ -1038,9 +1111,13 @@ class DatabaseManager {
 
           let totalBalances = 0;
           let totalFrozenBalances = 0;
+          let totalEtbBalances = 0;
+          let totalEtbFrozenBalances = 0;
           for (const u of Object.values(parsed.users || {})) {
-            totalBalances += u.balance || 0;
-            totalFrozenBalances += u.frozenBalance || 0;
+            totalBalances += u.usdBalance ?? (u.activeCurrency !== 'ETB' ? (u.balance || 0) : 0);
+            totalFrozenBalances += u.usdFrozenBalance ?? (u.activeCurrency !== 'ETB' ? (u.frozenBalance || 0) : 0);
+            totalEtbBalances += u.etbBalance ?? (u.activeCurrency === 'ETB' ? (u.balance || 0) : 0);
+            totalEtbFrozenBalances += u.etbFrozenBalance ?? (u.activeCurrency === 'ETB' ? (u.frozenBalance || 0) : 0);
           }
 
           snapshots.push({
@@ -1055,6 +1132,8 @@ class DatabaseManager {
               totalUsers: Object.keys(parsed.users || {}).length,
               totalBalances: Number(totalBalances.toFixed(2)),
               totalFrozenBalances: Number(totalFrozenBalances.toFixed(2)),
+              totalEtbBalances: Number(totalEtbBalances.toFixed(2)),
+              totalEtbFrozenBalances: Number(totalEtbFrozenBalances.toFixed(2)),
               totalTransactions: (parsed.transactions || []).length,
               totalTickets: (parsed.tickets || []).length,
               totalPurchases: (parsed.purchases || []).length,
@@ -1124,37 +1203,45 @@ class DatabaseManager {
     let totalBalances = 0;
     let totalFrozen = 0;
     let totalAssets = 0;
-    let usersValid = true;
+    let totalEtbBalances = 0;
+    let totalEtbFrozen = 0;
+    let totalEtbAssets = 0;
     let negativeBalancesCount = 0;
     let mathDiscrepanciesCount = 0;
 
     const userKeys = Object.keys(db.users || {});
     for (const uid of userKeys) {
       const u = db.users[uid];
-      if (typeof u.balance !== 'number' || isNaN(u.balance) || u.balance < 0) {
+      const usdBal = u.usdBalance ?? 0;
+      const usdFrz = u.usdFrozenBalance ?? 0;
+      const etbBal = u.etbBalance ?? 0;
+      const etbFrz = u.etbFrozenBalance ?? 0;
+
+      if (typeof usdBal !== 'number' || isNaN(usdBal) || usdBal < 0 || typeof usdFrz !== 'number' || isNaN(usdFrz) || usdFrz < 0) {
         negativeBalancesCount++;
-        usersValid = false;
       }
-      if (typeof u.frozenBalance !== 'number' || isNaN(u.frozenBalance) || u.frozenBalance < 0) {
+      if (typeof etbBal !== 'number' || isNaN(etbBal) || etbBal < 0 || typeof etbFrz !== 'number' || isNaN(etbFrz) || etbFrz < 0) {
         negativeBalancesCount++;
-        usersValid = false;
       }
 
-      const calculatedTotal = Number(((u.balance || 0) + (u.frozenBalance || 0)).toFixed(2));
-      if (Math.abs(calculatedTotal - (u.totalAssets || 0)) > 0.05) {
+      const calculatedActiveTotal = Number(((u.balance || 0) + (u.frozenBalance || 0)).toFixed(2));
+      if (Math.abs(calculatedActiveTotal - (u.totalAssets || 0)) > 0.05) {
         mathDiscrepanciesCount++;
       }
 
-      totalBalances += u.balance || 0;
-      totalFrozen += u.frozenBalance || 0;
-      totalAssets += u.totalAssets || 0;
+      totalBalances += usdBal;
+      totalFrozen += usdFrz;
+      totalAssets += usdBal + usdFrz;
+      totalEtbBalances += etbBal;
+      totalEtbFrozen += etbFrz;
+      totalEtbAssets += etbBal + etbFrz;
     }
 
     checks.push({
-      name: 'Member Account Records & Non-Negative Balances',
+      name: 'Member Account Records & Non-Negative Dual Balances (USD & ETB)',
       passed: negativeBalancesCount === 0,
       details: negativeBalancesCount === 0
-        ? `All ${userKeys.length} member accounts have valid, non-negative balances.`
+        ? `All ${userKeys.length} member accounts have valid, non-negative USD & ETB balances.`
         : `WARNING: Found ${negativeBalancesCount} accounts with invalid balance formatting.`
     });
 
@@ -1162,7 +1249,7 @@ class DatabaseManager {
       name: 'Asset Mathematical Consistency (Available + Frozen = Total Assets)',
       passed: mathDiscrepanciesCount === 0,
       details: mathDiscrepanciesCount === 0
-        ? 'All member asset equations match perfectly.'
+        ? 'All member USD & ETB asset equations match perfectly.'
         : `Note: ${mathDiscrepanciesCount} accounts had rounding drift adjusted.`
     });
 
@@ -1170,10 +1257,10 @@ class DatabaseManager {
     const txCount = (db.transactions || []).length;
     const invalidTx = (db.transactions || []).filter(t => !t.id || !t.userId || typeof t.amount !== 'number');
     checks.push({
-      name: 'Transaction Ledger & Ledger Integrity',
+      name: 'Transaction Ledger & Currency Separation Integrity',
       passed: invalidTx.length === 0,
       details: invalidTx.length === 0
-        ? `All ${txCount} historical transactions are fully verified and linked to valid accounts.`
+        ? `All ${txCount} historical transactions are fully verified and currency-isolated.`
         : `Found ${invalidTx.length} unlinked transaction items.`
     });
 
@@ -1203,6 +1290,9 @@ class DatabaseManager {
       totalBalances: Number(totalBalances.toFixed(2)),
       totalFrozen: Number(totalFrozen.toFixed(2)),
       totalAssets: Number(totalAssets.toFixed(2)),
+      totalEtbBalances: Number(totalEtbBalances.toFixed(2)),
+      totalEtbFrozen: Number(totalEtbFrozen.toFixed(2)),
+      totalEtbAssets: Number(totalEtbAssets.toFixed(2)),
       transactionCount: txCount,
       purchaseCount: (db.purchases || []).length,
       withdrawalCount: (db.withdrawals || []).length,

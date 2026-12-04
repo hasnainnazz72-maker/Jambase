@@ -22,7 +22,9 @@ import {
   VIPTier,
   PlatformNotice,
   TicketPurchase,
-  TaskItem
+  TaskItem,
+  CurrencyCode,
+  PlatformCurrencyConfig
 } from './types';
 import {
   api,
@@ -33,7 +35,7 @@ import {
   setMemberSession,
   clearMemberSession
 } from './services/api';
-import { VIP_TIERS } from './data/seedData';
+import { VIP_TIERS, ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from './data/seedData';
 
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
@@ -60,6 +62,8 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [notices, setNotices] = useState<PlatformNotice[]>([]);
   const [vipTiers, setVipTiers] = useState<VIPTier[]>(VIP_TIERS);
+  const [etbVipTiers, setEtbVipTiers] = useState<VIPTier[]>(ETB_VIP_TIERS);
+  const [currencyConfig, setCurrencyConfig] = useState<PlatformCurrencyConfig>(DEFAULT_CURRENCY_CONFIG);
   const [purchases, setPurchases] = useState<TicketPurchase[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
 
@@ -200,32 +204,7 @@ export default function App() {
     }
 
     try {
-      const [
-        userData,
-        ticketsData,
-        artistsData,
-        categoriesData,
-        noticesData,
-        tiersData,
-        purchasesData,
-        tasksData,
-        incomeRes,
-        financeRes,
-        teamRes
-      ] = await Promise.all([
-        api.getUser(),
-        api.getTickets().catch(() => []),
-        api.getArtists().catch(() => []),
-        api.getCategories().catch(() => []),
-        api.getNotices().catch(() => []),
-        api.getVIPTiers().catch(() => VIP_TIERS),
-        api.getPurchases().catch(() => []),
-        api.getTasks().catch(() => []),
-        api.getIncome().catch(() => null),
-        api.getFinance().catch(() => null),
-        api.getTeam().catch(() => null)
-      ]);
-
+      const userData = await api.getUser();
       if (!userData || !userData.id) {
         clearMemberSession();
         setUser(null);
@@ -234,13 +213,43 @@ export default function App() {
         return;
       }
 
+      const activeCur: CurrencyCode = userData.activeCurrency === 'ETB' ? 'ETB' : 'USD';
+
+      const [
+        ticketsData,
+        artistsData,
+        categoriesData,
+        noticesData,
+        tiersData,
+        currencyCfgRes,
+        purchasesData,
+        tasksData,
+        incomeRes,
+        financeRes,
+        teamRes
+      ] = await Promise.all([
+        api.getTickets().catch(() => []),
+        api.getArtists().catch(() => []),
+        api.getCategories().catch(() => []),
+        api.getNotices().catch(() => []),
+        api.getVIPTiers('USD').catch(() => VIP_TIERS),
+        api.getCurrencyConfig().catch(() => null),
+        api.getPurchases().catch(() => []),
+        api.getTasks().catch(() => []),
+        api.getIncome(activeCur).catch(() => null),
+        api.getFinance('ALL').catch(() => null),
+        api.getTeam().catch(() => null)
+      ]);
+
       setUser(userData);
       setMemberSession(userData);
       setTickets(ticketsData || []);
       setArtists(artistsData || []);
       setCategories(categoriesData || []);
       setNotices(noticesData || []);
-      setVipTiers(tiersData && tiersData.length > 0 ? tiersData : VIP_TIERS);
+      setVipTiers(currencyCfgRes?.usdVipTiers?.length ? currencyCfgRes.usdVipTiers : (tiersData && tiersData.length > 0 ? tiersData : VIP_TIERS));
+      if (currencyCfgRes?.etbVipTiers?.length) setEtbVipTiers(currencyCfgRes.etbVipTiers);
+      if (currencyCfgRes?.config) setCurrencyConfig(currencyCfgRes.config);
       setPurchases(purchasesData || []);
       setTasks(tasksData || []);
       setIncomeData(incomeRes || null);
@@ -256,6 +265,26 @@ export default function App() {
       }
     }
   }, []);
+
+  const handleSwitchCurrency = async (currency: CurrencyCode) => {
+    if (!user) return;
+    if ((user.activeCurrency === 'ETB' ? 'ETB' : 'USD') === currency) return;
+    try {
+      const res = await api.switchCurrency(currency);
+      if (res.user) {
+        setUser(res.user);
+        setMemberSession(res.user);
+      }
+      showToast(
+        currency === 'ETB'
+          ? 'Switched workspace to Ethiopian Birr (ETB)'
+          : 'Switched workspace to USD (USDT)'
+      );
+      loadAllData();
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to switch currency workspace');
+    }
+  };
 
   // Block unauthorized regular members who try to navigate to admin URLs directly
   useEffect(() => {
@@ -345,6 +374,7 @@ export default function App() {
             onOpenVIPModal={() => setCurrentTab('mine')}
             onOpenLanguageModal={() => setShowLanguageModal(true)}
             onOpenCustomerService={() => setShowCustomerServiceModal(true)}
+            onSwitchCurrency={handleSwitchCurrency}
           />
         )}
 
@@ -375,6 +405,9 @@ export default function App() {
               user={user}
               incomeData={incomeData}
               vipTiers={vipTiers}
+              etbVipTiers={etbVipTiers}
+              currencyConfig={currencyConfig}
+              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
               onNavigateTab={(tab) => setCurrentTab(tab)}
             />
@@ -392,6 +425,8 @@ export default function App() {
           {currentTab === 'finance' && (
             <FinanceView
               financeData={financeData}
+              currencyConfig={currencyConfig}
+              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
             />
           )}
@@ -403,7 +438,9 @@ export default function App() {
               financeData={financeData}
               incomeData={incomeData}
               vipTiers={vipTiers}
+              etbVipTiers={etbVipTiers}
               notices={notices}
+              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
               onNavigateTab={(tab) => setCurrentTab(tab)}
               onOpenAuthModal={(mode?: 'login' | 'register') => {

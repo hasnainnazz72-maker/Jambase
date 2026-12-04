@@ -1,5 +1,20 @@
 export type TabType = 'home' | 'task' | 'grab' | 'finance' | 'mine';
 
+export type CurrencyCode = 'USD' | 'ETB';
+
+export interface PlatformCurrencyConfig {
+  etbMinDeposit: number;
+  etbMinWithdrawal: number;
+  etbWithdrawalFeeRate: number;
+  etbCryptoWithdrawEnabled: boolean;
+  etbToUsdRate: number; // Explicit Admin-configured rate used ONLY when ETB crypto payout is enabled
+  usdMinDeposit: number;
+  usdMinWithdrawal: number;
+  usdWithdrawalFeeRate: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface VIPTier {
   level: number;
   name: string;
@@ -21,15 +36,16 @@ export interface User {
   walletAddress?: string;
   network?: string; // 'TRC20' | 'BEP20'
   
-  // Pure USD/USDT Balances
+  // Pure USD/USDT Balances & Metrics
   usdBalance?: number; // Available balance in USD (USDT)
   usdFrozenBalance?: number; // Frozen balance in USD (USDT)
-  activeCurrency?: 'USD' | string; // Active currency (default USD)
+  usdTotalAssets?: number;
+  activeCurrency?: CurrencyCode | string; // User's selected active workspace currency ('USD' | 'ETB')
 
-  // Primary balance references (in USD/USDT)
-  balance: number; // Available balance in USD/USDT
-  frozenBalance: number; // Frozen balance in USD/USDT
-  totalAssets: number; // Total assets in USD/USDT
+  // Active currency mirror fields (mirrors activeCurrency for UI convenience; server always writes explicit usd*/etb* fields)
+  balance: number;
+  frozenBalance: number;
+  totalAssets: number;
 
   vipLevel: number;
   referralCode: string;
@@ -44,28 +60,39 @@ export interface User {
   incomePauseReason?: string;
   autoCompound: boolean;
   totalEarnedIncome: number;
-  totalVipProfit?: number; // All-time accumulated VIP profit
-  totalTeamCommission?: number; // All-time accumulated team commission
-  todayVipProfit?: number; // Today's VIP profit
-  todayTeamCommission?: number; // Today's team commission
+  totalVipProfit?: number; // All-time accumulated VIP profit (active currency)
+  totalTeamCommission?: number; // All-time accumulated team commission (active currency)
+  todayVipProfit?: number; // Today's VIP profit (active currency)
+  todayTeamCommission?: number; // Today's team commission (active currency)
   todayTicketIncome: number;
   todayConcertIncome: number;
   todayFinancialIncome: number;
 
-  // Historical USD Accumulators
+  // Historical USD Accumulators (Strict System A - USD)
   usdTotalEarnedIncome?: number;
+  usdTotalVipProfit?: number;
+  usdTotalTeamCommission?: number;
   usdTotalDeposit?: number;
   usdTotalWithdrawal?: number;
   todayUsdProfit?: number;
+  todayUsdTeamCommission?: number;
   lastProfitClaimDate_USD?: string;
 
-  // Optional legacy database fields for backward-compatibility
+  // Strict System B - Ethiopian Birr (ETB) Wallet, VIP & Accumulators
   etbBalance?: number;
   etbFrozenBalance?: number;
+  etbTotalAssets?: number;
+  etbVipLevel?: number;
+  etbCustomVipOverride?: boolean;
+  isEtbIncomePaused?: boolean;
+  etbIncomePauseReason?: string;
   etbTotalDeposit?: number;
   etbTotalWithdrawal?: number;
   etbTotalEarnedIncome?: number;
+  etbTotalVipProfit?: number;
+  etbTotalTeamCommission?: number;
   todayEtbProfit?: number;
+  todayEtbTeamCommission?: number;
   lastProfitClaimDate_ETB?: string;
 
   totalDeposit?: number;
@@ -229,6 +256,14 @@ export interface AdminMemberSummary {
   totalPlatformBalance: number;
   totalPlatformFrozen: number;
   totalPlatformAssets: number;
+  totalUsdBalance?: number;
+  totalUsdFrozen?: number;
+  totalUsdAssets?: number;
+  totalEtbBalance?: number;
+  totalEtbFrozen?: number;
+  totalEtbAssets?: number;
+  usdActiveMembers?: number;
+  etbActiveMembers?: number;
   vipDistribution: {
     vip1: number;
     vip2: number;
@@ -236,6 +271,13 @@ export interface AdminMemberSummary {
     vip4: number;
     vip5: number;
     vip6: number;
+  };
+  etbVipDistribution?: {
+    vip1: number;
+    vip2: number;
+    vip3: number;
+    vip4: number;
+    vip5: number;
   };
 }
 
@@ -266,6 +308,9 @@ export interface WithdrawalRequest {
   accountNumber?: string;
   walletAddress?: string;
   network?: string;
+  payoutMethod?: 'BANK' | 'CRYPTO';
+  conversionRateUsed?: number;
+  usdEquivalentAmount?: number;
   status: 'Pending' | 'Approved' | 'Completed' | 'Rejected' | 'Cancelled';
   createdAt: string;
   processedAt?: string;
@@ -292,6 +337,7 @@ export interface DepositRequest {
   accountNumber?: string;
   paymentSlipUrl?: string;
   referenceNumber?: string;
+  depositDate?: string;
   network?: string;
   walletAddress?: string;
   txHash?: string;
@@ -355,6 +401,8 @@ export interface BackupSnapshot {
     totalUsers: number;
     totalBalances: number;
     totalFrozenBalances: number;
+    totalEtbBalances?: number;
+    totalEtbFrozenBalances?: number;
     totalTransactions: number;
     totalTickets: number;
     totalPurchases: number;
@@ -372,6 +420,9 @@ export interface DatabaseIntegrityReport {
   totalBalances: number;
   totalFrozen: number;
   totalAssets: number;
+  totalEtbBalances?: number;
+  totalEtbFrozen?: number;
+  totalEtbAssets?: number;
   transactionCount: number;
   purchaseCount: number;
   withdrawalCount: number;

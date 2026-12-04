@@ -4,6 +4,10 @@ import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import {
   VIP_TIERS,
+  ETB_VIP_TIERS,
+  ETB_CBE_BANK_INFO,
+  ETHIOPIAN_BANKS,
+  DEFAULT_CURRENCY_CONFIG,
   INITIAL_CATEGORIES,
   INITIAL_ARTISTS,
   INITIAL_TICKETS,
@@ -21,7 +25,9 @@ import {
   DepositRequest,
   TaskItem,
   ReferralMember,
-  AuditLogEntry
+  AuditLogEntry,
+  PlatformCurrencyConfig,
+  CurrencyCode
 } from './src/types';
 import {
   createPreDeploymentSnapshot,
@@ -72,6 +78,9 @@ let withdrawals = db.withdrawals;
 let deposits = db.deposits;
 let userTasks = db.userTasks;
 let auditLogs: AuditLogEntry[] = db.auditLogs || [];
+let currencyConfig: PlatformCurrencyConfig = db.currencyConfig
+  ? { ...DEFAULT_CURRENCY_CONFIG, ...db.currencyConfig }
+  : { ...DEFAULT_CURRENCY_CONFIG };
 let telegramSupportConfig = db.telegramSupportConfig;
 
 /**
@@ -92,6 +101,9 @@ function syncMemoryPointers() {
   deposits = db.deposits;
   userTasks = db.userTasks;
   auditLogs = db.auditLogs || [];
+  currencyConfig = db.currencyConfig
+    ? { ...DEFAULT_CURRENCY_CONFIG, ...db.currencyConfig }
+    : { ...DEFAULT_CURRENCY_CONFIG };
   telegramSupportConfig = db.telegramSupportConfig;
 }
 
@@ -112,8 +124,25 @@ function persistDb(reason?: string, triggerBackup: boolean = false) {
   db.deposits = deposits;
   db.userTasks = userTasks;
   db.auditLogs = auditLogs;
+  db.currencyConfig = currencyConfig;
   db.telegramSupportConfig = telegramSupportConfig;
   dbManager.save(reason, triggerBackup);
+}
+
+/**
+ * System B (ETB) VIP Tier Engine with strict non-overlapping semi-open intervals [min, nextMin):
+ * - VIP 1: 2,000 <= balance < 100,000 ETB (2.0%)
+ * - VIP 2: 100,000 <= balance < 250,000 ETB (2.5%)
+ * - VIP 3: 250,000 <= balance < 500,000 ETB (3.0%)
+ * - VIP 4: 500,000 <= balance < 2,000,000 ETB (4.0%)
+ * - VIP 5: >= 2,000,000 ETB (5.0%, yield base capped at 5,000,000 ETB)
+ */
+function computeEtbVipLevel(etbFunds: number): number {
+  if (etbFunds >= 2000000) return 5;
+  if (etbFunds >= 500000) return 4;
+  if (etbFunds >= 250000) return 3;
+  if (etbFunds >= 100000) return 2;
+  return 1;
 }
 
 /**
@@ -213,20 +242,31 @@ function creditTeamCommission(
   const isUsd = currency === 'USD';
   const prevBalance = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
 
-  // Strictly Additive Balance & Cumulative Commission Updates in respective wallet
+  // Strictly Additive Balance & Cumulative Commission Updates in respective currency wallet ONLY
   if (isUsd) {
     user.usdBalance = Number(((user.usdBalance || 0) + commissionAmount).toFixed(2));
-    if (user.activeCurrency === 'USD') user.balance = user.usdBalance;
+    user.usdTotalTeamCommission = Number(((user.usdTotalTeamCommission || 0) + commissionAmount).toFixed(2));
+    user.todayUsdTeamCommission = Number(((user.todayUsdTeamCommission || 0) + commissionAmount).toFixed(2));
+    user.usdTotalEarnedIncome = Number(((user.usdTotalEarnedIncome || 0) + commissionAmount).toFixed(2));
+    user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
   } else {
     user.etbBalance = Number(((user.etbBalance || 0) + commissionAmount).toFixed(2));
-    if (user.activeCurrency === 'ETB') user.balance = user.etbBalance;
+    user.etbTotalTeamCommission = Number(((user.etbTotalTeamCommission || 0) + commissionAmount).toFixed(2));
+    user.todayEtbTeamCommission = Number(((user.todayEtbTeamCommission || 0) + commissionAmount).toFixed(2));
+    user.etbTotalEarnedIncome = Number(((user.etbTotalEarnedIncome || 0) + commissionAmount).toFixed(2));
+    user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
   }
-  const newWorkingBalance = isUsd ? user.usdBalance : user.etbBalance;
 
-  user.totalTeamCommission = Number(((user.totalTeamCommission || 0) + commissionAmount).toFixed(2));
-  user.todayTeamCommission = Number(((user.todayTeamCommission || 0) + commissionAmount).toFixed(2));
-  user.totalEarnedIncome = Number(((user.totalEarnedIncome || 0) + commissionAmount).toFixed(2));
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  const newWorkingBalance = isUsd ? user.usdBalance : user.etbBalance;
+  const activeVip = isUsd ? (user.vipLevel || 1) : (user.etbVipLevel || 1);
+
+  if ((user.activeCurrency === 'ETB') === !isUsd) {
+    user.balance = newWorkingBalance;
+    user.totalTeamCommission = isUsd ? user.usdTotalTeamCommission : user.etbTotalTeamCommission;
+    user.todayTeamCommission = isUsd ? user.todayUsdTeamCommission : user.todayEtbTeamCommission;
+    user.totalEarnedIncome = isUsd ? user.usdTotalEarnedIncome : user.etbTotalEarnedIncome;
+    user.totalAssets = Number(((user.balance || 0) + (user.frozenBalance || 0)).toFixed(2));
+  }
 
   const tierLabel = tierLevel === 1 ? 'Tier 1 (Direct A - 16%)' : tierLevel === 2 ? 'Tier 2 (Sub-tier B - 8%)' : 'Tier 3 (Sub-tier C - 4%)';
   const unitLabel = isUsd ? 'USDT' : 'ETB';
@@ -240,7 +280,7 @@ function creditTeamCommission(
     previousBalance: prevBalance,
     incomeAmount: commissionAmount,
     currency,
-    vipLevel: user.vipLevel,
+    vipLevel: activeVip,
     dailyRate: commissionRate,
     newBalance: newWorkingBalance,
     timestamp: new Date().toISOString(),
@@ -249,7 +289,7 @@ function creditTeamCommission(
     commissionTier: tierLevel,
     sourceMemberName,
     sourceMemberId,
-    notes: notes || `Earned +${commissionAmount.toFixed(2)} ${unitLabel} commission (${(commissionRate * 100).toFixed(0)}%) from ${sourceMemberName}'s activity.`
+    notes: notes || `Earned +${commissionAmount.toFixed(2)} ${unitLabel} commission (${(commissionRate * 100).toFixed(0)}%) from ${sourceMemberName}'s ${currency} activity.`
   };
   incomeRecords.unshift(incRecord);
 
@@ -518,110 +558,159 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
   const user = users[userId];
   if (!user) return null;
 
-  // 1. Ensure USD wallet fields exist and are never merged or reset
-  if (typeof user.usdBalance !== 'number' || isNaN(user.usdBalance) || (user.usdBalance === 0 && typeof user.balance === 'number' && user.balance > 0)) {
-    user.usdBalance = typeof user.balance === 'number' && !isNaN(user.balance) && user.balance > 0 ? user.balance : (user.id === PRIMARY_USER_ID ? 50.0 : 0.0);
+  // 1. Ensure strictly independent USD and ETB wallets exist without ever converting or mixing funds
+  if (typeof user.usdBalance !== 'number' || isNaN(user.usdBalance)) {
+    user.usdBalance = (user.activeCurrency !== 'ETB' && typeof user.balance === 'number' && !isNaN(user.balance))
+      ? user.balance
+      : (user.id === PRIMARY_USER_ID ? 50.0 : 0.0);
   }
   if (typeof user.usdFrozenBalance !== 'number' || isNaN(user.usdFrozenBalance)) {
-    user.usdFrozenBalance = 0.0;
+    user.usdFrozenBalance = (user.activeCurrency !== 'ETB' && typeof user.frozenBalance === 'number' && !isNaN(user.frozenBalance))
+      ? user.frozenBalance
+      : 0.0;
   }
-  user.activeCurrency = 'USD';
+  if (typeof user.etbBalance !== 'number' || isNaN(user.etbBalance)) {
+    user.etbBalance = (user.activeCurrency === 'ETB' && typeof user.balance === 'number' && !isNaN(user.balance))
+      ? user.balance
+      : 0.0;
+  }
+  if (typeof user.etbFrozenBalance !== 'number' || isNaN(user.etbFrozenBalance)) {
+    user.etbFrozenBalance = (user.activeCurrency === 'ETB' && typeof user.frozenBalance === 'number' && !isNaN(user.frozenBalance))
+      ? user.frozenBalance
+      : 0.0;
+  }
 
-  // Synchronize top-level balance/frozenBalance/totalAssets
-  user.balance = user.usdBalance;
-  user.frozenBalance = user.usdFrozenBalance;
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  user.usdTotalAssets = Number(((user.usdBalance || 0) + (user.usdFrozenBalance || 0)).toFixed(2));
+  user.etbTotalAssets = Number(((user.etbBalance || 0) + (user.etbFrozenBalance || 0)).toFixed(2));
 
-  // Initialize separated ledger cumulative metrics safely if not yet set
-  if (user.totalVipProfit === undefined || user.totalVipProfit === null) {
-    const vipSum = incomeRecords
-      .filter(r => r.userId === user.id && (r.categoryType === 'vip_profit' || r.categoryType === 'ticket'))
+  // Preserve member's selected active workspace currency without auto-conversion
+  if (user.activeCurrency !== 'USD' && user.activeCurrency !== 'ETB') {
+    user.activeCurrency = (user.etbBalance > 0 && user.usdBalance === 0) ? 'ETB' : 'USD';
+  }
+
+  // Initialize separated USD & ETB ledger cumulative metrics safely if missing
+  if (user.usdTotalVipProfit === undefined || user.usdTotalVipProfit === null) {
+    const usdVipSum = incomeRecords
+      .filter(r => r.userId === user.id && (r.currency || 'USD') === 'USD' && (r.categoryType === 'vip_profit' || r.categoryType === 'ticket'))
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
-    user.totalVipProfit = Number(vipSum.toFixed(2)) || (user.id === PRIMARY_USER_ID ? 1.25 : 0.0);
+    user.usdTotalVipProfit = Number(usdVipSum.toFixed(2));
   }
-
-  if (user.totalTeamCommission === undefined || user.totalTeamCommission === null) {
-    const commSum = incomeRecords
-      .filter(r => r.userId === user.id && r.categoryType === 'team_commission')
+  if (user.usdTotalTeamCommission === undefined || user.usdTotalTeamCommission === null) {
+    const usdCommSum = incomeRecords
+      .filter(r => r.userId === user.id && (r.currency || 'USD') === 'USD' && r.categoryType === 'team_commission')
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
-    user.totalTeamCommission = Number(commSum.toFixed(2)) || (user.id === PRIMARY_USER_ID ? 32.00 : 0.0);
+    user.usdTotalTeamCommission = Number(usdCommSum.toFixed(2));
+  }
+  if (user.usdTotalEarnedIncome === undefined || user.usdTotalEarnedIncome === null) {
+    user.usdTotalEarnedIncome = Number(((user.usdTotalVipProfit || 0) + (user.usdTotalTeamCommission || 0)).toFixed(2));
   }
 
-  if (user.todayVipProfit === undefined || user.todayVipProfit === null) {
-    user.todayVipProfit = user.todayTicketIncome || 0;
+  if (user.etbTotalVipProfit === undefined || user.etbTotalVipProfit === null) {
+    const etbVipSum = incomeRecords
+      .filter(r => r.userId === user.id && r.currency === 'ETB' && (r.categoryType === 'vip_profit' || r.categoryType === 'ticket'))
+      .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
+    user.etbTotalVipProfit = Number(etbVipSum.toFixed(2));
   }
-
-  if (user.todayTeamCommission === undefined || user.todayTeamCommission === null) {
-    user.todayTeamCommission = 0;
+  if (user.etbTotalTeamCommission === undefined || user.etbTotalTeamCommission === null) {
+    const etbCommSum = incomeRecords
+      .filter(r => r.userId === user.id && r.currency === 'ETB' && r.categoryType === 'team_commission')
+      .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
+    user.etbTotalTeamCommission = Number(etbCommSum.toFixed(2));
+  }
+  if (user.etbTotalEarnedIncome === undefined || user.etbTotalEarnedIncome === null) {
+    user.etbTotalEarnedIncome = Number(((user.etbTotalVipProfit || 0) + (user.etbTotalTeamCommission || 0)).toFixed(2));
   }
 
   const todayUtc = new Date().toISOString().slice(0, 10);
 
-  // UTC Daily Ticket Balance Cycle initialization / reset
+  // UTC Daily Cycle reset across independent trackers
   if (!user.dailyTicketDate || user.dailyTicketDate !== todayUtc) {
     user.dailyTicketDate = todayUtc;
-    // On each new UTC day, the daily ticket starting balance resets to the member's available balance
-    user.dailyTicketStartingBalance = user.balance;
+    user.dailyTicketStartingBalance = user.activeCurrency === 'ETB' ? user.etbBalance : user.usdBalance;
     user.dailyTicketSpent = 0;
     user.todayTicketIncome = 0;
     user.todayVipProfit = 0;
     user.todayTeamCommission = 0;
-  }
-
-  // Ensure dailyTicketStartingBalance accommodates any deposits or balances
-  const effectiveCurrentPotential = Number((user.balance + (user.dailyTicketSpent || 0)).toFixed(2));
-  if (user.dailyTicketStartingBalance === undefined || user.dailyTicketStartingBalance === null || effectiveCurrentPotential > user.dailyTicketStartingBalance) {
-    user.dailyTicketStartingBalance = effectiveCurrentPotential;
-  }
-  if (user.dailyTicketSpent === undefined || user.dailyTicketSpent === null) {
-    user.dailyTicketSpent = 0;
+    user.todayUsdProfit = 0;
+    user.todayUsdTeamCommission = 0;
+    user.todayEtbProfit = 0;
+    user.todayEtbTeamCommission = 0;
   }
 
   // Calculate valid direct members and total team metrics from real referral relationships
   const userReferrals = getReferralsForUser(user);
-  const validDirectMembers = userReferrals.filter(r => 
-    ((r as any).userId === user.id || (r as any).uplineId === user.id) && 
-    r.level === 1 && 
-    r.isValid && 
+  const validDirectMembers = userReferrals.filter(r =>
+    ((r as any).userId === user.id || (r as any).uplineId === user.id) &&
+    r.level === 1 &&
+    r.isValid &&
     ((r.totalDeposit || 0) >= 30 || (r.balance || 0) >= 30)
   ).length;
   user.validDirectMembersCount = validDirectMembers;
   user.totalTeamMembersCount = userReferrals.length;
   user.totalTeamDeposit = Number(userReferrals.reduce((sum, r) => sum + (r.totalDeposit || 0), 0).toFixed(2));
 
-  // Determine VIP level based on qualifying USD funds and valid direct members
-  const qualifyingFunds = (user.usdBalance || user.balance || 0) + (user.usdFrozenBalance || user.frozenBalance || 0);
-  let computedVIP = 1;
-  if (qualifyingFunds >= 50000 && validDirectMembers >= 50) {
-    computedVIP = 6;
-  } else if (qualifyingFunds >= 20000 && validDirectMembers >= 20) {
-    computedVIP = 5;
-  } else if (qualifyingFunds >= 5000 && validDirectMembers >= 10) {
-    computedVIP = 4;
-  } else if (qualifyingFunds >= 2000 && validDirectMembers >= 5) {
-    computedVIP = 3;
-  } else if (qualifyingFunds >= 500 && validDirectMembers >= 3) {
-    computedVIP = 2;
+  // System A (USD) VIP tier computation
+  const usdQualifyingFunds = user.usdTotalAssets;
+  let computedUsdVIP = 1;
+  if (usdQualifyingFunds >= 50000 && validDirectMembers >= 50) {
+    computedUsdVIP = 6;
+  } else if (usdQualifyingFunds >= 20000 && validDirectMembers >= 20) {
+    computedUsdVIP = 5;
+  } else if (usdQualifyingFunds >= 5000 && validDirectMembers >= 10) {
+    computedUsdVIP = 4;
+  } else if (usdQualifyingFunds >= 2000 && validDirectMembers >= 5) {
+    computedUsdVIP = 3;
+  } else if (usdQualifyingFunds >= 500 && validDirectMembers >= 3) {
+    computedUsdVIP = 2;
   } else {
-    computedVIP = 1;
+    computedUsdVIP = 1;
   }
 
-  // If user has customVipOverride set by Admin, honor it (or take higher of computed or override)
   if (user.customVipOverride && user.vipLevel) {
-    user.vipLevel = Math.max(user.vipLevel, computedVIP);
+    user.vipLevel = Math.max(user.vipLevel, computedUsdVIP);
   } else {
-    user.vipLevel = computedVIP;
+    user.vipLevel = computedUsdVIP;
   }
 
-  // MINIMUM BALANCE REQUIREMENT FOR WORK / GRAB:
-  // USD users: minimum balance required to use Grab/Work = $10 USDT (VIP 1 minimum: $10–$499).
-  if (user.balance < 10) {
+  // System B (ETB) VIP tier computation (strictly independent non-overlapping boundaries)
+  const etbQualifyingFunds = user.etbTotalAssets;
+  const computedEtbVIP = computeEtbVipLevel(etbQualifyingFunds);
+  if (user.etbCustomVipOverride && user.etbVipLevel) {
+    user.etbVipLevel = Math.min(5, Math.max(user.etbVipLevel, computedEtbVIP));
+  } else {
+    user.etbVipLevel = computedEtbVIP;
+  }
+
+  // Independent Income Pause States per Currency
+  const minUsd = currencyConfig.usdMinDeposit || 10;
+  if ((user.usdBalance || 0) < minUsd) {
     user.isIncomePaused = true;
-    user.incomePauseReason = 'Minimum $10.00 USDT Balance Required to Work and Earn VIP Yield';
+    user.incomePauseReason = `Minimum $${minUsd.toFixed(2)} USDT Balance Required to Work and Earn USD VIP Yield`;
   } else {
     user.isIncomePaused = false;
     user.incomePauseReason = undefined;
   }
+
+  const minEtb = currencyConfig.etbMinDeposit || 2000;
+  if ((user.etbBalance || 0) < minEtb) {
+    user.isEtbIncomePaused = true;
+    user.etbIncomePauseReason = `Minimum ${minEtb.toLocaleString()} ETB Balance Required to Work and Earn ETB VIP Yield`;
+  } else {
+    user.isEtbIncomePaused = false;
+    user.etbIncomePauseReason = undefined;
+  }
+
+  // Mirror active workspace convenience fields (strictly reflecting activeCurrency, zero conversion)
+  const isEtbActive = user.activeCurrency === 'ETB';
+  user.balance = isEtbActive ? user.etbBalance : user.usdBalance;
+  user.frozenBalance = isEtbActive ? user.etbFrozenBalance : user.usdFrozenBalance;
+  user.totalAssets = isEtbActive ? user.etbTotalAssets : user.usdTotalAssets;
+  user.totalVipProfit = isEtbActive ? (user.etbTotalVipProfit || 0) : (user.usdTotalVipProfit || 0);
+  user.totalTeamCommission = isEtbActive ? (user.etbTotalTeamCommission || 0) : (user.usdTotalTeamCommission || 0);
+  user.todayVipProfit = isEtbActive ? (user.todayEtbProfit || 0) : (user.todayUsdProfit || 0);
+  user.todayTeamCommission = isEtbActive ? (user.todayEtbTeamCommission || 0) : (user.todayUsdTeamCommission || 0);
+  user.totalEarnedIncome = isEtbActive ? (user.etbTotalEarnedIncome || 0) : (user.usdTotalEarnedIncome || 0);
+  user.lastProfitClaimDate = isEtbActive ? user.lastProfitClaimDate_ETB : user.lastProfitClaimDate_USD;
 
   return user;
 }
@@ -646,9 +735,33 @@ app.get('/api/user', (req, res) => {
   res.json(user);
 });
 
-// GET VIP Tiers Info
+// GET VIP Tiers Info (USD & ETB)
 app.get('/api/vip-tiers', (req, res) => {
+  const cur = String(req.query.currency || '').toUpperCase();
+  if (cur === 'ETB') {
+    return res.json(ETB_VIP_TIERS);
+  }
   res.json(VIP_TIERS);
+});
+
+// GET Dual-Currency Configuration & Official CBE Bank Info (Public Read-Only)
+app.get('/api/currency-config', (req, res) => {
+  res.json({
+    success: true,
+    usdVipTiers: VIP_TIERS,
+    etbVipTiers: ETB_VIP_TIERS,
+    cbeBankInfo: ETB_CBE_BANK_INFO,
+    ethiopianBanks: ETHIOPIAN_BANKS,
+    config: currencyConfig
+  });
+});
+
+// Strictly Prohibit Cross-Currency Transfers / Conversions (USD <-> ETB)
+app.post('/api/finance/transfer', (req, res) => {
+  return res.status(403).json({
+    success: false,
+    error: 'Cross-currency transfers or conversions between USD and ETB accounts are strictly prohibited.'
+  });
 });
 
 // GET Tickets (with optional category filter)
@@ -730,53 +843,144 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
   const user = recalculateUserState(targetId);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  const currency = 'USD';
+  const requestedCurrency = String(req.body?.currency || req.query?.currency || user.activeCurrency || 'USD').toUpperCase();
+  if (requestedCurrency !== 'USD' && requestedCurrency !== 'ETB') {
+    return res.status(400).json({ error: 'Currency must be USD or ETB.' });
+  }
+  const currency: CurrencyCode = requestedCurrency;
   const todayUtc = new Date().toISOString().slice(0, 10);
 
-  // Check 24-hr UTC cycle
-  const alreadyClaimed = user.lastProfitClaimDate_USD === todayUtc || user.lastProfitClaimDate === todayUtc;
+  if (currency === 'ETB') {
+    // Independent 24-hr UTC cycle for ETB
+    if (user.lastProfitClaimDate_ETB === todayUtc) {
+      return res.status(400).json({
+        error: `Daily ETB income can be earned only once a day. You have already claimed your ETB Grab income for UTC ${todayUtc}. Next daily ETB Grab unlocks at 00:00 UTC.`
+      });
+    }
 
-  if (alreadyClaimed) {
-    return res.status(400).json({
-      error: `Daily income can be earned only once a day. You have already claimed your Grab income for UTC ${todayUtc}. Next daily Grab unlocks at 00:00 UTC.`
+    const minEtb = currencyConfig.etbMinDeposit || 2000;
+    const rawEtbAvailable = Number((user.etbBalance || 0).toFixed(2));
+    if (rawEtbAvailable < minEtb) {
+      return res.status(400).json({
+        error: `Minimum ${minEtb.toLocaleString()} ETB Available Balance is required to use ETB Grab/Work. Your current ETB balance is ${rawEtbAvailable.toLocaleString()} ETB.`
+      });
+    }
+
+    const etbTierNum = user.etbVipLevel || computeEtbVipLevel(user.etbTotalAssets || rawEtbAvailable);
+    const tier = ETB_VIP_TIERS.find(t => t.level === etbTierNum) || ETB_VIP_TIERS[0];
+    const appliedRate = tier.dailyRate;
+
+    // Compound profit base respects ETB VIP 5 max eligible balance (5,000,000 ETB)
+    const eligibleBase = Number(Math.min(rawEtbAvailable, 5000000).toFixed(2));
+    const dailyProfit = Number((eligibleBase * appliedRate).toFixed(2));
+
+    if (dailyProfit <= 0) {
+      return res.status(400).json({ error: 'Available ETB balance is insufficient to generate profit.' });
+    }
+
+    const prevBalance = rawEtbAvailable;
+    user.etbBalance = Number((rawEtbAvailable + dailyProfit).toFixed(2));
+    user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
+    user.todayEtbProfit = dailyProfit;
+    user.etbTotalVipProfit = Number(((user.etbTotalVipProfit || 0) + dailyProfit).toFixed(2));
+    user.etbTotalEarnedIncome = Number(((user.etbTotalEarnedIncome || 0) + dailyProfit).toFixed(2));
+    user.lastProfitClaimDate_ETB = todayUtc;
+    user.lastDailyIncomeDate = todayUtc;
+    user.lastIncomeCalculatedAt = new Date().toISOString();
+
+    const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const txId = `TXN-GRAB-ETB-${Date.now()}-${randomSuffix}`;
+    const incId = `INC-GRAB-ETB-${todayUtc}-${randomSuffix}`;
+    const newWorkingBalance = user.etbBalance;
+
+    incomeRecords.unshift({
+      id: incId,
+      userId: user.id,
+      ticketName: `ETB VIP ${etbTierNum} Daily Compound Profit (${(appliedRate * 100).toFixed(1)}%)`,
+      categoryType: 'vip_profit',
+      previousBalance: prevBalance,
+      incomeAmount: dailyProfit,
+      currency: 'ETB',
+      vipLevel: etbTierNum,
+      dailyRate: appliedRate,
+      newBalance: newWorkingBalance,
+      timestamp: new Date().toISOString(),
+      status: 'credited',
+      transactionId: txId,
+      notes: `Daily ETB VIP ${etbTierNum} (${(appliedRate * 100).toFixed(1)}%) earned on ${eligibleBase.toLocaleString()} ETB eligible balance. Compounded to ${newWorkingBalance.toLocaleString()} ETB.`
+    });
+
+    transactions.unshift({
+      id: txId,
+      userId: user.id,
+      type: 'vip_profit',
+      category: 'vip_profit',
+      amount: dailyProfit,
+      currency: 'ETB',
+      vipLevel: etbTierNum,
+      appliedRate,
+      previousBalance: prevBalance,
+      newBalance: newWorkingBalance,
+      status: 'completed',
+      title: `ETB VIP ${etbTierNum} Daily Compound Profit`,
+      description: `+${dailyProfit.toLocaleString()} ETB earned (${(appliedRate * 100).toFixed(1)}% on ${eligibleBase.toLocaleString()} ETB). Credited to ETB wallet.`,
+      createdAt: new Date().toISOString()
+    });
+
+    distributeTicketProfitTeamCommissions(user.id, dailyProfit, `ETB VIP ${etbTierNum} Daily Profit`, 'ETB');
+
+    recalculateUserState(user.id);
+    persistDb(`Daily ETB VIP Grab Claimed: +${dailyProfit} ETB by ${user.username}`);
+
+    return res.json({
+      success: true,
+      message: `ETB Grab Completed! Earned +${dailyProfit.toLocaleString()} ETB daily ETB VIP ${etbTierNum} compound profit on your ${eligibleBase.toLocaleString()} ETB balance.`,
+      totalCredited: dailyProfit,
+      totalProfit: dailyProfit,
+      currency: 'ETB',
+      baseBalance: eligibleBase,
+      appliedRate,
+      vipLevel: etbTierNum,
+      newBalance: newWorkingBalance,
+      user
     });
   }
 
-  // Minimum balance verification: $10 USDT minimum for VIP 1 and Grab
-  if (user.balance < 10) {
+  // System A: USD / USDT independent claim
+  if (user.lastProfitClaimDate_USD === todayUtc) {
     return res.status(400).json({
-      error: `Minimum $10.00 USDT Available Balance is required to use Grab/Work. Your current balance is $${user.balance.toFixed(2)} USDT. Grab is disabled for any amount below $10.00 USDT.`
+      error: `Daily USD income can be earned only once a day. You have already claimed your USD Grab income for UTC ${todayUtc}. Next daily USD Grab unlocks at 00:00 UTC.`
     });
   }
 
-  // Find VIP tier and rate
+  const minUsd = currencyConfig.usdMinDeposit || 10;
+  const rawUsdAvailable = Number((user.usdBalance || 0).toFixed(2));
+  if (rawUsdAvailable < minUsd) {
+    return res.status(400).json({
+      error: `Minimum $${minUsd.toFixed(2)} USDT Available Balance is required to use USD Grab/Work. Your current USD balance is $${rawUsdAvailable.toFixed(2)} USDT.`
+    });
+  }
+
   const tier = VIP_TIERS.find(t => t.level === user.vipLevel) || VIP_TIERS[0];
-  const appliedRate = tier.dailyRate; // e.g. 0.019 (1.9%) for VIP 1, 0.025 (2.5%) for VIP 2
-
-  // PROFIT ONLY ON AVAILABLE BALANCE
-  const baseAvailableBalance = Number(user.balance.toFixed(2));
-  const dailyProfit = Number((baseAvailableBalance * appliedRate).toFixed(2));
+  const appliedRate = tier.dailyRate;
+  const dailyProfit = Number((rawUsdAvailable * appliedRate).toFixed(2));
 
   if (dailyProfit <= 0) {
     return res.status(400).json({
-      error: 'Available balance is insufficient to generate profit.'
+      error: 'Available USD balance is insufficient to generate profit.'
     });
   }
 
-  const prevBalance = baseAvailableBalance;
+  const prevBalance = rawUsdAvailable;
 
-  // Credit USD/USDT wallet
-  user.usdBalance = Number((user.usdBalance + dailyProfit).toFixed(2));
-  user.balance = user.usdBalance;
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  // Credit strictly to USD/USDT wallet
+  user.usdBalance = Number((rawUsdAvailable + dailyProfit).toFixed(2));
+  user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
   user.todayUsdProfit = dailyProfit;
+  user.usdTotalVipProfit = Number(((user.usdTotalVipProfit || 0) + dailyProfit).toFixed(2));
   user.usdTotalEarnedIncome = Number(((user.usdTotalEarnedIncome || 0) + dailyProfit).toFixed(2));
   user.lastProfitClaimDate_USD = todayUtc;
-
-  user.todayVipProfit = dailyProfit;
   user.todayTicketIncome = dailyProfit;
-  user.totalEarnedIncome = Number(((user.totalEarnedIncome || 0) + dailyProfit).toFixed(2));
-  user.lastProfitClaimDate = todayUtc;
   user.lastDailyIncomeDate = todayUtc;
   user.lastIncomeCalculatedAt = new Date().toISOString();
 
@@ -790,9 +994,8 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
   const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
   const txId = `TXN-GRAB-USD-${Date.now()}-${randomSuffix}`;
   const incId = `INC-GRAB-USD-${todayUtc}-${randomSuffix}`;
-  const newWorkingBalance = user.balance;
+  const newWorkingBalance = user.usdBalance;
 
-  // 1. Add Dedicated VIP Grab Income Record
   incomeRecords.unshift({
     id: incId,
     userId: user.id,
@@ -807,10 +1010,9 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     timestamp: new Date().toISOString(),
     status: 'credited',
     transactionId: txId,
-    notes: `Daily VIP ${user.vipLevel} Grab (${(appliedRate * 100).toFixed(1)}%) earned on $${baseAvailableBalance.toFixed(2)} USDT available balance. Compounded to: $${newWorkingBalance.toFixed(2)} USDT.`
+    notes: `Daily VIP ${user.vipLevel} Grab (${(appliedRate * 100).toFixed(1)}%) earned on $${rawUsdAvailable.toFixed(2)} USDT available balance. Compounded to: $${newWorkingBalance.toFixed(2)} USDT.`
   });
 
-  // 2. Add Dedicated VIP Grab Transaction in Ledger
   transactions.unshift({
     id: txId,
     userId: user.id,
@@ -824,23 +1026,22 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     newBalance: newWorkingBalance,
     status: 'completed',
     title: `VIP ${user.vipLevel} Daily Grab Revenue (USDT)`,
-    description: `+$${dailyProfit.toFixed(2)} USDT earned (${(appliedRate * 100).toFixed(1)}% on $${baseAvailableBalance.toFixed(2)} USDT). Compounded in USDT wallet.`,
+    description: `+$${dailyProfit.toFixed(2)} USDT earned (${(appliedRate * 100).toFixed(1)}% on $${rawUsdAvailable.toFixed(2)} USDT). Compounded in USDT wallet.`,
     createdAt: new Date().toISOString()
   });
 
-  // Distribute Team Commission strictly from daily Grab profit
   distributeTicketProfitTeamCommissions(user.id, dailyProfit, `VIP ${user.vipLevel} Grab Revenue (USDT)`, 'USD');
 
   recalculateUserState(user.id);
-  persistDb(`Daily VIP Grab Claimed: +$${dailyProfit} USDT by ${user.username}`);
+  persistDb(`Daily USD VIP Grab Claimed: +$${dailyProfit} USDT by ${user.username}`);
 
   res.json({
     success: true,
-    message: `Grab Order Completed! Successfully earned +$${dailyProfit.toFixed(2)} USDT daily VIP ${user.vipLevel} Grab revenue on your $${baseAvailableBalance.toFixed(2)} USDT balance! Your balance has been compounded.`,
+    message: `Grab Order Completed! Successfully earned +$${dailyProfit.toFixed(2)} USDT daily VIP ${user.vipLevel} Grab revenue on your $${rawUsdAvailable.toFixed(2)} USDT balance!`,
     totalCredited: dailyProfit,
     totalProfit: dailyProfit,
     currency: 'USD',
-    baseBalance: baseAvailableBalance,
+    baseBalance: rawUsdAvailable,
     appliedRate,
     vipLevel: user.vipLevel,
     newBalance: newWorkingBalance,
@@ -854,46 +1055,57 @@ app.post('/api/tickets/claim-profit', handleDailyProfitClaim);
 app.post('/api/income/claim-daily', handleDailyProfitClaim);
 app.post('/api/income/claim-daily-vip', handleDailyProfitClaim);
 
-// GET Separate Ledger Breakdown API
-// Completely separates VIP Profit ledger from Team Commission ledger!
+// GET Separate Ledger Breakdown API (supports ?currency=USD|ETB)
 app.get('/api/ledger/breakdown', (req, res) => {
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = recalculateUserState(targetId);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  const userRecords = incomeRecords.filter(r => r.userId === user.id);
-  const userTx = transactions.filter(t => t.userId === user.id);
+  const requestedCur = String(req.query.currency || user.activeCurrency || 'USD').toUpperCase();
+  const activeCurrency: CurrencyCode = requestedCur === 'ETB' ? 'ETB' : 'USD';
+  const isEtb = activeCurrency === 'ETB';
 
-  // 1. Completely Separate VIP Profit Ledger
+  const userRecords = incomeRecords.filter(r => r.userId === user.id && (r.currency || 'USD') === activeCurrency);
+  const userTx = transactions.filter(t => t.userId === user.id && (t.currency || 'USD') === activeCurrency);
+
   const vipProfitIncome = userRecords.filter(r => r.categoryType === 'vip_profit' || r.categoryType === 'ticket');
   const vipProfitTransactions = userTx.filter(t => t.type === 'vip_profit' || t.category === 'vip_profit' || t.type === 'daily_income');
 
-  // 2. Completely Separate Team Commission Ledger
   const teamCommissionIncome = userRecords.filter(r => r.categoryType === 'team_commission');
   const teamCommissionTransactions = userTx.filter(t => t.type === 'team_commission' || t.category === 'team_commission' || t.type === 'referral_commission');
 
-  // 3. Other Specific Ledgers
   const depositTransactions = userTx.filter(t => t.type === 'deposit' || t.category === 'deposit');
   const withdrawalTransactions = userTx.filter(t => t.type === 'withdrawal' || t.category === 'withdrawal');
   const purchaseTransactions = userTx.filter(t => t.type === 'ticket_purchase' || t.category === 'ticket_purchase');
   const taskRewardTransactions = userTx.filter(t => t.type === 'task_reward' || t.category === 'task_reward');
 
-  const vipTier = VIP_TIERS.find(t => t.level === user.vipLevel) || VIP_TIERS[0];
+  const vipLevel = isEtb ? (user.etbVipLevel || 1) : (user.vipLevel || 1);
+  const vipTier = isEtb
+    ? (ETB_VIP_TIERS.find(t => t.level === vipLevel) || ETB_VIP_TIERS[0])
+    : (VIP_TIERS.find(t => t.level === vipLevel) || VIP_TIERS[0]);
+
+  const totalVipProfit = isEtb ? (user.etbTotalVipProfit || 0) : (user.usdTotalVipProfit || 0);
+  const todayVipProfit = isEtb ? (user.todayEtbProfit || 0) : (user.todayUsdProfit || 0);
+  const totalTeamCommission = isEtb ? (user.etbTotalTeamCommission || 0) : (user.usdTotalTeamCommission || 0);
+  const todayTeamCommission = isEtb ? (user.todayEtbTeamCommission || 0) : (user.todayUsdTeamCommission || 0);
+  const totalEarnedIncome = isEtb ? (user.etbTotalEarnedIncome || 0) : (user.usdTotalEarnedIncome || 0);
 
   res.json({
+    currency: activeCurrency,
     summary: {
-      availableBalance: user.balance,
-      frozenBalance: user.frozenBalance,
-      totalAssets: user.totalAssets,
-      vipLevel: user.vipLevel,
+      currency: activeCurrency,
+      availableBalance: isEtb ? (user.etbBalance || 0) : (user.usdBalance || 0),
+      frozenBalance: isEtb ? (user.etbFrozenBalance || 0) : (user.usdFrozenBalance || 0),
+      totalAssets: isEtb ? (user.etbTotalAssets || 0) : (user.usdTotalAssets || 0),
+      vipLevel,
       vipDailyRate: vipTier.dailyRate,
       vipDailyRatePercent: `${(vipTier.dailyRate * 100).toFixed(1)}%`,
-      totalVipProfit: user.totalVipProfit || 0,
-      todayVipProfit: user.todayVipProfit || 0,
-      totalTeamCommission: user.totalTeamCommission || 0,
-      todayTeamCommission: user.todayTeamCommission || 0,
-      totalEarnedIncome: user.totalEarnedIncome || 0,
+      totalVipProfit,
+      todayVipProfit,
+      totalTeamCommission,
+      todayTeamCommission,
+      totalEarnedIncome,
       commissionRates: {
         tier1: '16.0%',
         tier2: '8.0%',
@@ -901,14 +1113,14 @@ app.get('/api/ledger/breakdown', (req, res) => {
       }
     },
     vipProfitLedger: {
-      totalVipProfit: user.totalVipProfit || 0,
-      todayVipProfit: user.todayVipProfit || 0,
+      totalVipProfit,
+      todayVipProfit,
       records: vipProfitIncome,
       transactions: vipProfitTransactions
     },
     teamCommissionLedger: {
-      totalTeamCommission: user.totalTeamCommission || 0,
-      todayTeamCommission: user.todayTeamCommission || 0,
+      totalTeamCommission,
+      todayTeamCommission,
       records: teamCommissionIncome,
       transactions: teamCommissionTransactions
     },
@@ -992,47 +1204,88 @@ app.get('/api/purchases', (req, res) => {
   res.json(userPurchases);
 });
 
-// GET Income Summary & Records
+// GET Income Summary & Records (Strict Currency Isolation via ?currency=USD|ETB)
 app.get('/api/income', (req, res) => {
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = recalculateUserState(targetId);
-  const records = incomeRecords.filter(r => r.userId === targetId);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const requestedCur = String(req.query.currency || user.activeCurrency || 'USD').toUpperCase();
+  const activeCurrency: CurrencyCode = requestedCur === 'ETB' ? 'ETB' : 'USD';
+  const isEtb = activeCurrency === 'ETB';
+
+  const records = incomeRecords.filter(r => r.userId === targetId && (r.currency || 'USD') === activeCurrency);
   const userPurchases = purchases.filter(p => p.userId === targetId);
   const activePurchases = userPurchases.filter(p => p.status === 'active' || p.status === 'frozen');
-  
+
   const todayUtc = new Date().toISOString().slice(0, 10);
-  const isClaimedToday = user?.lastProfitClaimDate === todayUtc;
+  const isClaimedToday = isEtb
+    ? user.lastProfitClaimDate_ETB === todayUtc
+    : user.lastProfitClaimDate_USD === todayUtc;
   const todayPurchasedTotal = Number(activePurchases.reduce((sum, p) => sum + p.totalAmount, 0).toFixed(2));
   const todayPendingProfit = Number(activePurchases.reduce((sum, p) => sum + (p.profitAmount || 0), 0).toFixed(2));
-  const startingBalance = user?.dailyTicketStartingBalance ?? (user?.balance || 0);
-  const spentToday = user?.dailyTicketSpent ?? 0;
-  const remainingDailyTicketBalance = Math.max(0, Number((startingBalance - spentToday).toFixed(2)));
+  const availableBal = isEtb ? (user.etbBalance || 0) : (user.usdBalance || 0);
+  const frozenBal = isEtb ? (user.etbFrozenBalance || 0) : (user.usdFrozenBalance || 0);
+  const totalAst = isEtb ? (user.etbTotalAssets || 0) : (user.usdTotalAssets || 0);
 
   res.json({
     user,
+    currency: activeCurrency,
     records,
     activePurchases,
     todayPurchasedTotal,
     todayPendingProfit,
     isClaimedToday,
+    isClaimedTodayUSD: user.lastProfitClaimDate_USD === todayUtc,
+    isClaimedTodayETB: user.lastProfitClaimDate_ETB === todayUtc,
     currentUtcDate: todayUtc,
-    dailyTicketStartingBalance: startingBalance,
-    dailyTicketSpent: spentToday,
-    remainingDailyTicketBalance,
+    dailyTicketStartingBalance: availableBal,
+    dailyTicketSpent: 0,
+    remainingDailyTicketBalance: availableBal,
     summary: {
-      totalAssets: user?.totalAssets || 0,
-      availableBalance: user?.balance || 0,
-      frozenAssets: user?.frozenBalance || 0,
-      todayTicketIncome: user?.todayTicketIncome || 0,
-      todayConcertIncome: user?.todayConcertIncome || 0,
-      todayFinancialIncome: user?.todayFinancialIncome || 0,
-      totalIncome: user?.totalEarnedIncome || 0,
-      recordExpenditure: user?.recordExpenditure || 0,
-      concertExpenditure: user?.concertExpenditure || 0,
-      financialExpenditure: user?.financialExpenditure || 0,
-      isIncomePaused: user?.isIncomePaused || false,
-      incomePauseReason: user?.incomePauseReason
+      currency: activeCurrency,
+      totalAssets: totalAst,
+      availableBalance: availableBal,
+      frozenAssets: frozenBal,
+      todayTicketIncome: isEtb ? (user.todayEtbProfit || 0) : (user.todayUsdProfit || 0),
+      todayConcertIncome: 0,
+      todayFinancialIncome: 0,
+      totalIncome: isEtb ? (user.etbTotalEarnedIncome || 0) : (user.usdTotalEarnedIncome || 0),
+      totalVipProfit: isEtb ? (user.etbTotalVipProfit || 0) : (user.usdTotalVipProfit || 0),
+      totalTeamCommission: isEtb ? (user.etbTotalTeamCommission || 0) : (user.usdTotalTeamCommission || 0),
+      vipLevel: isEtb ? (user.etbVipLevel || 1) : (user.vipLevel || 1),
+      recordExpenditure: user.recordExpenditure || 0,
+      concertExpenditure: user.concertExpenditure || 0,
+      financialExpenditure: user.financialExpenditure || 0,
+      isIncomePaused: isEtb ? Boolean(user.isEtbIncomePaused) : Boolean(user.isIncomePaused),
+      incomePauseReason: isEtb ? user.etbIncomePauseReason : user.incomePauseReason
+    },
+    wallets: {
+      USD: {
+        balance: user.usdBalance || 0,
+        frozenBalance: user.usdFrozenBalance || 0,
+        totalAssets: user.usdTotalAssets || 0,
+        vipLevel: user.vipLevel || 1,
+        todayProfit: user.todayUsdProfit || 0,
+        totalVipProfit: user.usdTotalVipProfit || 0,
+        totalEarnedIncome: user.usdTotalEarnedIncome || 0,
+        isClaimedToday: user.lastProfitClaimDate_USD === todayUtc,
+        isIncomePaused: Boolean(user.isIncomePaused),
+        incomePauseReason: user.incomePauseReason
+      },
+      ETB: {
+        balance: user.etbBalance || 0,
+        frozenBalance: user.etbFrozenBalance || 0,
+        totalAssets: user.etbTotalAssets || 0,
+        vipLevel: user.etbVipLevel || 1,
+        todayProfit: user.todayEtbProfit || 0,
+        totalVipProfit: user.etbTotalVipProfit || 0,
+        totalEarnedIncome: user.etbTotalEarnedIncome || 0,
+        isClaimedToday: user.lastProfitClaimDate_ETB === todayUtc,
+        isIncomePaused: Boolean(user.isEtbIncomePaused),
+        incomePauseReason: user.etbIncomePauseReason
+      }
     }
   });
 });
@@ -1042,17 +1295,26 @@ app.post('/api/income/calculate-daily', (req, res) => {
   res.redirect(307, '/api/tickets/claim-profit');
 });
 
-// GET Finance Dashboard (Balances, History, Withdrawals, Deposits)
+// GET Finance Dashboard (Balances, History, Withdrawals, Deposits with optional ?currency=USD|ETB|ALL)
 app.get('/api/finance', (req, res) => {
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = recalculateUserState(targetId);
-  const userTx = transactions.filter(t => t.userId === targetId);
-  const userWd = withdrawals.filter(w => w.userId === targetId);
-  const userDep = deposits.filter(d => d.userId === targetId);
+  const curFilter = String(req.query.currency || '').toUpperCase();
+  const matchesCur = (c?: string) => {
+    if (!curFilter || curFilter === 'ALL') return true;
+    return (c || 'USD').toUpperCase() === curFilter;
+  };
+
+  const userTx = transactions.filter(t => t.userId === targetId && matchesCur(t.currency));
+  const userWd = withdrawals.filter(w => w.userId === targetId && matchesCur(w.currency));
+  const userDep = deposits.filter(d => d.userId === targetId && matchesCur(d.currency));
 
   res.json({
     user,
+    currencyConfig,
+    cbeBankInfo: ETB_CBE_BANK_INFO,
+    ethiopianBanks: ETHIOPIAN_BANKS,
     transactions: userTx,
     withdrawals: userWd,
     deposits: userDep
@@ -1089,18 +1351,16 @@ app.post(['/api/upload', '/api/finance/upload', '/api/upload/payment-slip'], (re
 });
 
 // POST Create Deposit / Recharge Request (Strictly Pending until Admin Manual Approval)
-// Supports BEP20 (USDT), TRC20 (USDT), and ETB (CBE Bank Transfer)
+// Supports System A USD (BEP20 / TRC20 USDT) and System B ETB (Commercial Bank of Ethiopia)
 app.post('/api/finance/deposit', (req, res) => {
   const {
     amount,
-    currency = 'ETB',
+    currency = 'USD',
     network,
     referenceNumber,
     txHash,
     paymentSlipUrl,
-    bankName,
-    accountHolder,
-    accountNumber
+    depositDate
   } = req.body;
 
   const targetId = resolveUserId(req);
@@ -1109,10 +1369,108 @@ app.post('/api/finance/deposit', (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   const depAmount = parseFloat(amount);
-  const isUsd = currency === 'USD';
+  const depCurrency: CurrencyCode = String(currency).toUpperCase() === 'ETB' ? 'ETB' : 'USD';
+  const cleanSlip = (paymentSlipUrl || '').trim();
 
-  if (isNaN(depAmount) || depAmount < 10) {
-    return res.status(400).json({ error: 'Minimum recharge amount for USDT is $10.00 USDT (VIP 1 minimum: $10.00 USDT)' });
+  if (depCurrency === 'ETB') {
+    const minEtbDep = currencyConfig.etbMinDeposit || ETB_CBE_BANK_INFO.minDeposit || 2000;
+    if (isNaN(depAmount) || depAmount < minEtbDep) {
+      return res.status(400).json({
+        error: `Minimum ETB deposit amount is ${minEtbDep.toLocaleString()} ETB (ETB VIP 1 minimum).`
+      });
+    }
+
+    const cleanRef = (referenceNumber || txHash || '').trim();
+    if (!cleanRef) {
+      return res.status(400).json({ error: 'Commercial Bank of Ethiopia (CBE) Transaction / Reference ID is required.' });
+    }
+
+    const duplicateTx = deposits.find(d =>
+      (d.referenceNumber && d.referenceNumber.toLowerCase() === cleanRef.toLowerCase()) ||
+      (d.txHash && d.txHash.toLowerCase() === cleanRef.toLowerCase())
+    );
+    if (duplicateTx) {
+      return res.status(400).json({
+        error: `Bank Reference ID "${cleanRef}" has already been submitted (Status: ${duplicateTx.status}). Duplicate submissions are not permitted.`
+      });
+    }
+
+    if (!cleanSlip) {
+      return res.status(400).json({ error: 'Payment screenshot / receipt slip is required.' });
+    }
+
+    const cleanDate = (depositDate || '').trim() || new Date().toISOString().slice(0, 10);
+    const depositId = generateUniqueId('DEP-ETB');
+    const prevEtbBal = user.etbBalance || 0;
+
+    const newDeposit: DepositRequest = {
+      id: depositId,
+      userId: user.id,
+      username: user.username,
+      userEmail: user.email,
+      userPhone: user.phone,
+      userBalanceAtRequest: prevEtbBal,
+      currentUserBalance: prevEtbBal,
+      amount: depAmount,
+      currency: 'ETB',
+      network: 'CBE Bank Transfer',
+      bankName: ETB_CBE_BANK_INFO.bankName,
+      accountHolder: ETB_CBE_BANK_INFO.accountHolder,
+      accountNumber: ETB_CBE_BANK_INFO.accountNumber,
+      referenceNumber: cleanRef,
+      depositDate: cleanDate,
+      paymentSlipUrl: cleanSlip,
+      txHash: cleanRef,
+      txUid: cleanRef,
+      status: 'Pending',
+      createdAt: new Date().toISOString()
+    };
+
+    deposits.unshift(newDeposit);
+
+    const txnId = generateUniqueId('TXN-DEP-ETB');
+    transactions.unshift({
+      id: txnId,
+      userId: user.id,
+      type: 'deposit',
+      category: 'deposit',
+      amount: depAmount,
+      currency: 'ETB',
+      network: 'CBE Bank Transfer',
+      previousBalance: prevEtbBal,
+      newBalance: prevEtbBal,
+      status: 'pending',
+      title: 'CBE Bank ETB Deposit Request',
+      description: `Deposit request of ${depAmount.toLocaleString()} ETB via Commercial Bank of Ethiopia (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
+      txHash: cleanRef,
+      createdAt: new Date().toISOString()
+    });
+
+    recalculateUserState(user.id);
+    persistDb(`ETB Deposit Request Submitted (Pending Admin Approval): ${depAmount.toLocaleString()} ETB by ${user.username}`);
+
+    broadcastAdminActivity({
+      type: 'RECHARGE_SUBMITTED',
+      title: 'New ETB CBE Deposit Request',
+      description: `Member ${user.username} submitted ETB deposit #${depositId} for ${depAmount.toLocaleString()} ETB (CBE Ref: ${cleanRef})`,
+      performedBy: `member:${user.username}`,
+      targetType: 'deposit',
+      targetId: depositId,
+      data: newDeposit
+    });
+
+    return res.json({
+      success: true,
+      message: `ETB deposit request of ${depAmount.toLocaleString()} ETB submitted successfully! Status is Pending manual Admin verification.`,
+      deposit: newDeposit,
+      user
+    });
+  }
+
+  // System A: USD / USDT Crypto Deposit
+  const minUsdDep = currencyConfig.usdMinDeposit || 10;
+  if (isNaN(depAmount) || depAmount < minUsdDep) {
+    return res.status(400).json({ error: `Minimum recharge amount for USDT is $${minUsdDep.toFixed(2)} USDT` });
   }
 
   const cleanNetwork = (network || 'TRC20').toUpperCase();
@@ -1127,9 +1485,8 @@ app.post('/api/finance/deposit', (req, res) => {
     });
   }
 
-  // Prevent duplicate submission of identical TxID / Reference
-  const duplicateTx = deposits.find(d => 
-    (d.referenceNumber && d.referenceNumber.toLowerCase() === cleanRef.toLowerCase()) || 
+  const duplicateTx = deposits.find(d =>
+    (d.referenceNumber && d.referenceNumber.toLowerCase() === cleanRef.toLowerCase()) ||
     (d.txHash && d.txHash.toLowerCase() === cleanRef.toLowerCase())
   );
   if (duplicateTx) {
@@ -1138,13 +1495,13 @@ app.post('/api/finance/deposit', (req, res) => {
     });
   }
 
-  const cleanSlip = (paymentSlipUrl || '').trim();
   if (!cleanSlip) {
     return res.status(400).json({ error: 'Payment slip receipt upload is required' });
   }
 
   const platformAddress = cleanNetwork === 'BEP20' ? PLATFORM_WALLETS.BEP20 : PLATFORM_WALLETS.TRC20;
-  const depositId = generateUniqueId('DEP');
+  const depositId = generateUniqueId('DEP-USD');
+  const prevUsdBal = user.usdBalance || 0;
 
   const newDeposit: DepositRequest = {
     id: depositId,
@@ -1152,8 +1509,8 @@ app.post('/api/finance/deposit', (req, res) => {
     username: user.username,
     userEmail: user.email,
     userPhone: user.phone,
-    userBalanceAtRequest: user.balance,
-    currentUserBalance: user.balance,
+    userBalanceAtRequest: prevUsdBal,
+    currentUserBalance: prevUsdBal,
     amount: depAmount,
     currency: 'USD',
     network: cleanNetwork,
@@ -1165,14 +1522,13 @@ app.post('/api/finance/deposit', (req, res) => {
     txHash: cleanRef,
     txUid: cleanRef,
     walletAddress: platformAddress,
-    status: 'Pending', // STRICTLY PENDING: Must be manually approved by Admin in Admin Panel
+    status: 'Pending',
     createdAt: new Date().toISOString()
   };
 
   deposits.unshift(newDeposit);
 
-  // Record pending transaction in member ledger (Balance is NOT credited until Admin manual approval)
-  const txnId = generateUniqueId('TXN-DEP');
+  const txnId = generateUniqueId('TXN-DEP-USD');
   transactions.unshift({
     id: txnId,
     userId: user.id,
@@ -1181,9 +1537,9 @@ app.post('/api/finance/deposit', (req, res) => {
     amount: depAmount,
     currency: 'USD',
     network: cleanNetwork,
-    previousBalance: user.balance,
-    newBalance: user.balance,
-    status: 'pending', // STRICTLY PENDING
+    previousBalance: prevUsdBal,
+    newBalance: prevUsdBal,
+    status: 'pending',
     title: `USDT (${cleanNetwork}) Recharge Request`,
     description: `Recharge request of $${depAmount.toFixed(2)} USDT via ${cleanNetwork} (TxID: ${cleanRef}). Pending manual Admin review and on-chain verification.`,
     txHash: cleanRef,
@@ -1193,10 +1549,9 @@ app.post('/api/finance/deposit', (req, res) => {
   recalculateUserState(user.id);
   persistDb(`Recharge Request Submitted (Pending Admin Approval): $${depAmount} USDT by ${user.username}`);
 
-  // Instantly broadcast to all connected Admin Panels
   broadcastAdminActivity({
     type: 'RECHARGE_SUBMITTED',
-    title: 'New Recharge Request',
+    title: 'New USDT Recharge Request',
     description: `Member ${user.username} submitted recharge #${depositId} for $${depAmount.toFixed(2)} USDT (${cleanNetwork})`,
     performedBy: `member:${user.username}`,
     targetType: 'deposit',
@@ -1213,14 +1568,18 @@ app.post('/api/finance/deposit', (req, res) => {
 });
 
 // POST Create Withdrawal Request
-// Checks available balance, reserves/freezes requested amount while strictly Pending Admin approval
-// Pure Crypto-Only: Supports BEP20 (USDT) and TRC20 (USDT) with a 5% platform service fee
+// System A USD: BEP20 / TRC20 USDT (min $6 USDT)
+// System B ETB: Ethiopian Local Bank OR Admin-configured Crypto USDT payout (strictly from ETB wallet)
 app.post('/api/finance/withdraw', (req, res) => {
   const {
     amount,
     currency = 'USD',
     network = 'TRC20',
-    walletAddress
+    walletAddress,
+    payoutMethod = 'BANK',
+    bankName,
+    accountHolder,
+    accountNumber
   } = req.body;
 
   const targetId = resolveUserId(req);
@@ -1229,14 +1588,157 @@ app.post('/api/finance/withdraw', (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   const wdAmount = parseFloat(amount);
-  if (isNaN(wdAmount) || wdAmount < 6) {
-    return res.status(400).json({ error: 'Minimum withdrawal amount is $6.00 USDT' });
+  const wdCurrency: CurrencyCode = String(currency).toUpperCase() === 'ETB' ? 'ETB' : 'USD';
+
+  if (wdCurrency === 'ETB') {
+    const minEtbWd = currencyConfig.etbMinWithdrawal || 500;
+    if (isNaN(wdAmount) || wdAmount < minEtbWd) {
+      return res.status(400).json({ error: `Minimum ETB withdrawal amount is ${minEtbWd.toLocaleString()} ETB` });
+    }
+
+    const availableEtb = typeof user.etbBalance === 'number' ? user.etbBalance : 0;
+    if (availableEtb < wdAmount) {
+      return res.status(400).json({
+        error: `Insufficient ETB available balance (${availableEtb.toLocaleString()} ETB). Cannot withdraw ${wdAmount.toLocaleString()} ETB.`
+      });
+    }
+
+    const pendingEtbWd = withdrawals.find(w => w.userId === user.id && (w.currency || 'USD') === 'ETB' && w.status === 'Pending');
+    if (pendingEtbWd) {
+      return res.status(400).json({
+        error: `You already have a pending ETB withdrawal request (#${pendingEtbWd.id} for ${pendingEtbWd.amount.toLocaleString()} ETB). Please await Admin review before submitting another ETB request.`
+      });
+    }
+
+    const method: 'BANK' | 'CRYPTO' = String(payoutMethod).toUpperCase() === 'CRYPTO' ? 'CRYPTO' : 'BANK';
+    const feeRate = currencyConfig.etbWithdrawalFeeRate ?? 0.05;
+    const fee = Number((wdAmount * feeRate).toFixed(2));
+    const netAmount = Number((wdAmount - fee).toFixed(2));
+
+    let wdBankName = '';
+    let wdAccountHolder = '';
+    let wdAccountNumber = '';
+    let wdNetwork = 'ETB Bank';
+    let wdWalletAddress: string | undefined = undefined;
+    let conversionRateUsed: number | undefined = undefined;
+    let usdEquivalentAmount: number | undefined = undefined;
+
+    if (method === 'CRYPTO') {
+      if (!currencyConfig.etbCryptoWithdrawEnabled) {
+        return res.status(403).json({ error: 'ETB to Crypto (USDT) withdrawal payout is currently disabled by Administrator.' });
+      }
+      const cleanNetwork = (network || 'TRC20').toUpperCase();
+      if (cleanNetwork !== 'BEP20' && cleanNetwork !== 'TRC20') {
+        return res.status(400).json({ error: 'Please select a valid crypto network: BEP20 (USDT) or TRC20 (USDT)' });
+      }
+      const cleanAddress = (walletAddress || '').trim();
+      if (!cleanAddress) {
+        return res.status(400).json({ error: 'Destination USDT wallet address is required for Crypto payout.' });
+      }
+      const rate = currencyConfig.etbToUsdRate > 0 ? currencyConfig.etbToUsdRate : 125;
+      conversionRateUsed = rate;
+      usdEquivalentAmount = Number((netAmount / rate).toFixed(2));
+      wdBankName = `ETB -> USDT (${cleanNetwork})`;
+      wdAccountHolder = `${user.username} (${cleanNetwork})`;
+      wdAccountNumber = cleanAddress;
+      wdNetwork = cleanNetwork;
+      wdWalletAddress = cleanAddress;
+    } else {
+      wdBankName = (bankName || '').trim();
+      wdAccountHolder = (accountHolder || '').trim();
+      wdAccountNumber = (accountNumber || '').trim();
+      if (!wdBankName || !wdAccountHolder || !wdAccountNumber) {
+        return res.status(400).json({ error: 'Ethiopian Bank name, account holder name, and bank account number are required.' });
+      }
+    }
+
+    const previousEtb = availableEtb;
+    user.etbBalance = Number((availableEtb - wdAmount).toFixed(2));
+    user.etbFrozenBalance = Number(((user.etbFrozenBalance || 0) + wdAmount).toFixed(2));
+    user.etbTotalAssets = Number((user.etbBalance + user.etbFrozenBalance).toFixed(2));
+
+    const txId = generateUniqueId('WD-ETB');
+    const newWd: WithdrawalRequest = {
+      id: txId,
+      userId: user.id,
+      username: user.username,
+      userEmail: user.email || `${user.username.toLowerCase()}@member.jambase.vip`,
+      userPhone: user.phone || '',
+      userBalanceAtRequest: previousEtb,
+      currentUserBalance: user.etbBalance,
+      amount: wdAmount,
+      currency: 'ETB',
+      fee,
+      netAmount,
+      payoutMethod: method,
+      conversionRateUsed,
+      usdEquivalentAmount,
+      bankName: wdBankName,
+      accountHolder: wdAccountHolder,
+      accountNumber: wdAccountNumber,
+      walletAddress: wdWalletAddress,
+      network: wdNetwork,
+      status: 'Pending',
+      createdAt: new Date().toISOString(),
+      txId: `${txId}-ETB`
+    };
+
+    withdrawals.unshift(newWd);
+
+    const txnId = generateUniqueId('TXN-WD-ETB');
+    const feePct = (feeRate * 100).toFixed(1).replace(/\.0$/, '');
+    const payoutSummary = method === 'CRYPTO'
+      ? `Net: ${netAmount.toLocaleString()} ETB (~$${usdEquivalentAmount?.toFixed(2)} USDT @ ${conversionRateUsed} ETB/USDT) to ${wdNetwork} (${wdAccountNumber})`
+      : `Net: ${netAmount.toLocaleString()} ETB (${feePct}% Fee: ${fee.toLocaleString()} ETB) to ${wdBankName} (${wdAccountNumber} - ${wdAccountHolder})`;
+
+    transactions.unshift({
+      id: txnId,
+      userId: user.id,
+      type: 'withdrawal',
+      category: 'withdrawal',
+      amount: wdAmount,
+      currency: 'ETB',
+      fee,
+      network: wdNetwork,
+      previousBalance: previousEtb,
+      newBalance: user.etbBalance,
+      status: 'pending',
+      title: method === 'CRYPTO' ? `ETB Crypto Payout Request (${wdNetwork})` : `Ethiopian Bank Withdrawal (${wdBankName})`,
+      description: `${payoutSummary}. Reserved in ETB frozen balance pending Admin review.`,
+      createdAt: new Date().toISOString()
+    });
+
+    recalculateUserState(user.id);
+    persistDb(`ETB Withdrawal Requested (Pending Admin Approval): ${wdAmount.toLocaleString()} ETB by ${user.username}`);
+
+    broadcastAdminActivity({
+      type: 'WITHDRAWAL_REQUESTED',
+      title: 'New ETB Withdrawal Request',
+      description: `Member ${user.username} requested ETB withdrawal #${txId} for ${wdAmount.toLocaleString()} ETB (${method === 'CRYPTO' ? `Crypto ~ $${usdEquivalentAmount} USDT` : wdBankName})`,
+      performedBy: `member:${user.username}`,
+      targetType: 'withdrawal',
+      targetId: txId,
+      data: newWd
+    });
+
+    return res.json({
+      success: true,
+      message: `ETB withdrawal request for ${wdAmount.toLocaleString()} ETB submitted successfully. Reserved in ETB frozen balance pending Admin review.`,
+      withdrawal: newWd,
+      user
+    });
   }
 
-  const availableBal = typeof user.usdBalance === 'number' ? user.usdBalance : (user.balance || 0);
+  // System A: USD / USDT Withdrawal
+  const minUsdWd = currencyConfig.usdMinWithdrawal || 6;
+  if (isNaN(wdAmount) || wdAmount < minUsdWd) {
+    return res.status(400).json({ error: `Minimum withdrawal amount is $${minUsdWd.toFixed(2)} USDT` });
+  }
+
+  const availableBal = typeof user.usdBalance === 'number' ? user.usdBalance : 0;
   if (availableBal < wdAmount) {
     return res.status(400).json({
-      error: `Insufficient available balance ($${availableBal.toFixed(2)} USDT). Cannot withdraw $${wdAmount.toFixed(2)} USDT.`
+      error: `Insufficient USD available balance ($${availableBal.toFixed(2)} USDT). Cannot withdraw $${wdAmount.toFixed(2)} USDT.`
     });
   }
 
@@ -1250,27 +1752,23 @@ app.post('/api/finance/withdraw', (req, res) => {
     return res.status(400).json({ error: 'Please select a valid network: BEP20 (USDT) or TRC20 (USDT)' });
   }
 
-  // Check if member already has an unresolved pending withdrawal request
-  const pendingWd = withdrawals.find(w => w.userId === user.id && w.status === 'Pending');
+  const pendingWd = withdrawals.find(w => w.userId === user.id && (w.currency || 'USD') === 'USD' && w.status === 'Pending');
   if (pendingWd) {
     return res.status(400).json({
-      error: `You already have a pending withdrawal request (#${pendingWd.id} for $${pendingWd.amount.toFixed(2)} USDT). Please await Admin audit approval before submitting another request.`
+      error: `You already have a pending USD withdrawal request (#${pendingWd.id} for $${pendingWd.amount.toFixed(2)} USDT). Please await Admin audit approval before submitting another request.`
     });
   }
 
-  // 5% platform service fee calculation
-  const fee = Number((wdAmount * 0.05).toFixed(2));
+  const usdFeeRate = currencyConfig.usdWithdrawalFeeRate ?? 0.05;
+  const fee = Number((wdAmount * usdFeeRate).toFixed(2));
   const netAmount = Number((wdAmount - fee).toFixed(2));
 
-  // Reserve/Freeze funds safely from available balance
   const previousBalance = availableBal;
   user.usdBalance = Number((availableBal - wdAmount).toFixed(2));
   user.usdFrozenBalance = Number(((user.usdFrozenBalance || 0) + wdAmount).toFixed(2));
-  user.balance = user.usdBalance;
-  user.frozenBalance = user.usdFrozenBalance;
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  user.usdTotalAssets = Number((user.usdBalance + user.usdFrozenBalance).toFixed(2));
 
-  const txId = generateUniqueId('WD');
+  const txId = generateUniqueId('WD-USD');
 
   const newWd: WithdrawalRequest = {
     id: txId,
@@ -1282,6 +1780,7 @@ app.post('/api/finance/withdraw', (req, res) => {
     currentUserBalance: user.usdBalance,
     amount: wdAmount,
     currency: 'USD',
+    payoutMethod: 'CRYPTO',
     fee,
     netAmount,
     bankName: `USDT (${cleanNetwork})`,
@@ -1289,14 +1788,14 @@ app.post('/api/finance/withdraw', (req, res) => {
     accountNumber: cleanAddress,
     walletAddress: cleanAddress,
     network: cleanNetwork,
-    status: 'Pending', // STRICTLY PENDING: Must be manually approved or rejected by Admin
+    status: 'Pending',
     createdAt: new Date().toISOString(),
     txId: `${txId}-USD`
   };
 
   withdrawals.unshift(newWd);
 
-  const txnId = generateUniqueId('TXN-WD');
+  const txnId = generateUniqueId('TXN-WD-USD');
   transactions.unshift({
     id: txnId,
     userId: user.id,
@@ -1308,19 +1807,18 @@ app.post('/api/finance/withdraw', (req, res) => {
     network: cleanNetwork,
     previousBalance,
     newBalance: user.usdBalance,
-    status: 'pending', // STRICTLY PENDING
+    status: 'pending',
     title: `USDT (${cleanNetwork}) Withdrawal Request`,
-    description: `Net payout: $${netAmount.toFixed(2)} USDT (5% Fee: $${fee.toFixed(2)} USDT) to ${cleanNetwork} (${cleanAddress}). Reserved in frozen balance pending Admin review.`,
+    description: `Net payout: $${netAmount.toFixed(2)} USDT (Fee: $${fee.toFixed(2)} USDT) to ${cleanNetwork} (${cleanAddress}). Reserved in USD frozen balance pending Admin review.`,
     createdAt: new Date().toISOString()
   });
 
   recalculateUserState(user.id);
   persistDb(`Withdrawal Requested (Pending Admin Approval): $${wdAmount} USDT by ${user.username}`);
 
-  // Instantly broadcast to all connected Admin Panels
   broadcastAdminActivity({
     type: 'WITHDRAWAL_REQUESTED',
-    title: 'New Withdrawal Request',
+    title: 'New USD Withdrawal Request',
     description: `Member ${user.username} requested withdrawal #${txId} for $${wdAmount.toFixed(2)} USDT (${cleanNetwork})`,
     performedBy: `member:${user.username}`,
     targetType: 'withdrawal',
@@ -1591,10 +2089,9 @@ app.post('/api/welfare/attendance', (req, res) => {
   });
 });
 
-// POST Auth Register with Country Code, Phone/User, Password, and Captcha
-// When a new member registers, their account is initialized with unique user ID and stored in the database.
+// POST Auth Register with Country Code, Phone/User, Password, and Optional Preferred Currency ('USD' | 'ETB')
 app.post('/api/auth/register', (req, res) => {
-  const { username, countryCode, phone, password, referralCode } = req.body;
+  const { username, countryCode, phone, password, referralCode, preferredCurrency } = req.body;
   if (!username || !phone || !password) {
     return res.status(400).json({ error: 'Username, phone number, and password are required' });
   }
@@ -1646,7 +2143,9 @@ app.post('/api/auth/register', (req, res) => {
     }
   }
 
-  // Create clean fresh slate user record in USD
+  const chosenCurrency: CurrencyCode = String(preferredCurrency || '').toUpperCase() === 'ETB' ? 'ETB' : 'USD';
+
+  // Create clean fresh slate user record with strictly zero balances in both USD and ETB
   const newUser: User & { password?: string; inviterId?: string } = {
     id: cleanUserId,
     username: cleanUsername,
@@ -1659,7 +2158,12 @@ app.post('/api/auth/register', (req, res) => {
     frozenBalance: 0.0,
     usdBalance: 0.0,
     usdFrozenBalance: 0.0,
-    activeCurrency: 'USD',
+    usdTotalAssets: 0.0,
+    etbBalance: 0.0,
+    etbFrozenBalance: 0.0,
+    etbTotalAssets: 0.0,
+    etbVipLevel: 1,
+    activeCurrency: chosenCurrency,
     totalAssets: 0.0,
     vipLevel: 1,
     referralCode: `JB${Math.floor(100000 + Math.random() * 900000)}`,
@@ -1669,7 +2173,7 @@ app.post('/api/auth/register', (req, res) => {
     totalTeamMembersCount: 0,
     totalTeamDeposit: 0.0,
     isIncomePaused: true,
-    incomePauseReason: 'Minimum $10.00 USDT Account Balance Required to Work and Earn VIP Yield',
+    isEtbIncomePaused: true,
     autoCompound: true,
     totalEarnedIncome: 0.0,
     todayTicketIncome: 0.0,
@@ -1963,7 +2467,7 @@ app.get('/api/auth/session', (req, res) => {
 // GET Admin Dashboard overview
 app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
   const allUsersList = Object.values(users);
-  const activeMembers = allUsersList.filter(u => u.status !== 'suspended' && (u.balance > 0 || (u.totalDeposit && u.totalDeposit > 0) || !u.isIncomePaused));
+  const activeMembers = allUsersList.filter(u => u.status !== 'suspended' && ((u.usdBalance || 0) > 0 || (u.etbBalance || 0) > 0 || (u.totalDeposit && u.totalDeposit > 0) || !u.isIncomePaused || !u.isEtbIncomePaused));
 
   const pendingWithdrawalsCount = withdrawals.filter(w => w.status === 'Pending').length;
   const approvedWithdrawalsCount = withdrawals.filter(w => w.status === 'Approved' || w.status === 'Completed').length;
@@ -1975,30 +2479,41 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
 
   const enrichedWithdrawals = withdrawals.map(w => {
     const user = users[w.userId] || Object.values(users).find(u => u.username === w.username);
+    const isEtb = (w.currency || 'USD') === 'ETB';
+    const curBal = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? 0);
     return {
       ...w,
+      currency: isEtb ? 'ETB' : 'USD',
       userEmail: w.userEmail || user?.email || `${(w.username || 'member').toLowerCase()}@member.jambase.vip`,
-      userPhone: w.userPhone || user?.phone || '+1 (555) 839-2041',
-      userBalanceAtRequest: w.userBalanceAtRequest ?? user?.balance ?? 0,
-      currentUserBalance: user?.balance ?? 0,
-      txId: w.txId || `${w.id}-USDT`,
-      txHash: w.txHash || `0x${crypto.createHash('sha256').update(w.id + (w.walletAddress || '')).digest('hex').slice(0, 32)}`
+      userPhone: w.userPhone || user?.phone || '',
+      userBalanceAtRequest: w.userBalanceAtRequest ?? curBal,
+      currentUserBalance: curBal,
+      txId: w.txId || `${w.id}-${isEtb ? 'ETB' : 'USDT'}`,
+      txHash: w.txHash || `0x${crypto.createHash('sha256').update(w.id + (w.walletAddress || w.accountNumber || '')).digest('hex').slice(0, 32)}`
     };
   });
 
   const enrichedDeposits = deposits.map(d => {
     const user = users[d.userId] || Object.values(users).find(u => u.username === d.username);
-    const tx = d.txHash || d.txUid || `0x${crypto.createHash('sha256').update(d.id + (d.walletAddress || '')).digest('hex').slice(0, 32)}`;
+    const isEtb = (d.currency || 'USD') === 'ETB';
+    const curBal = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? 0);
+    const tx = d.txHash || d.txUid || d.referenceNumber || `0x${crypto.createHash('sha256').update(d.id + (d.walletAddress || '')).digest('hex').slice(0, 32)}`;
     return {
       ...d,
+      currency: isEtb ? 'ETB' : 'USD',
       userEmail: d.userEmail || user?.email || `${(d.username || 'member').toLowerCase()}@member.jambase.vip`,
-      userPhone: d.userPhone || user?.phone || '+1 (555) 839-2041',
-      userBalanceAtRequest: d.userBalanceAtRequest ?? user?.balance ?? 0,
-      currentUserBalance: user?.balance ?? 0,
+      userPhone: d.userPhone || user?.phone || '',
+      userBalanceAtRequest: d.userBalanceAtRequest ?? curBal,
+      currentUserBalance: curBal,
       txHash: tx,
       txUid: d.txUid || tx
     };
   });
+
+  const totalUsdBalance = Number(allUsersList.reduce((sum, u) => sum + (u.usdBalance || 0), 0).toFixed(2));
+  const totalUsdAssets = Number(allUsersList.reduce((sum, u) => sum + ((u.usdBalance || 0) + (u.usdFrozenBalance || 0)), 0).toFixed(2));
+  const totalEtbBalance = Number(allUsersList.reduce((sum, u) => sum + (u.etbBalance || 0), 0).toFixed(2));
+  const totalEtbAssets = Number(allUsersList.reduce((sum, u) => sum + ((u.etbBalance || 0) + (u.etbFrozenBalance || 0)), 0).toFixed(2));
 
   res.json({
     totalUsers: allUsersList.length,
@@ -2016,8 +2531,13 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     rejectedDeposits: rejectedDepositsCount,
     totalReferrals: referrals.length,
     validReferrals: referrals.filter(r => r.isValid).length,
-    totalPlatformBalance: Number(allUsersList.reduce((sum, u) => sum + (u.balance || 0), 0).toFixed(2)),
-    totalPlatformAssets: Number(allUsersList.reduce((sum, u) => sum + (u.totalAssets || (u.balance + (u.frozenBalance || 0)) || 0), 0).toFixed(2)),
+    totalPlatformBalance: totalUsdBalance,
+    totalPlatformAssets: totalUsdAssets,
+    totalUsdBalance,
+    totalUsdAssets,
+    totalEtbBalance,
+    totalEtbAssets,
+    currencyConfig,
     withdrawalsList: enrichedWithdrawals,
     depositsList: enrichedDeposits,
     referralsList: referrals,
@@ -2148,12 +2668,11 @@ app.get('/api/admin/withdrawals', requireAdminAuth, (req, res) => {
 // GET All Registered Members with Summary Statistics & Filtering
 app.get('/api/admin/members', requireAdminAuth, (req, res) => {
   const allUsersList = Object.values(users);
-  
-  // Calculate dynamic summary metrics
-  const activeCount = allUsersList.filter(u => u.status !== 'suspended' && (u.balance > 0 || (u.totalDeposit && u.totalDeposit > 0) || !u.isIncomePaused)).length;
+
+  const activeCount = allUsersList.filter(u => u.status !== 'suspended' && ((u.usdBalance || 0) > 0 || (u.etbBalance || 0) > 0 || (u.totalDeposit && u.totalDeposit > 0) || !u.isIncomePaused || !u.isEtbIncomePaused)).length;
   const suspendedCount = allUsersList.filter(u => u.status === 'suspended').length;
-  const frozenCount = allUsersList.filter(u => u.status === 'frozen' || (u.frozenBalance && u.frozenBalance > 0)).length;
-  const incomePausedCount = allUsersList.filter(u => u.isIncomePaused).length;
+  const frozenCount = allUsersList.filter(u => u.status === 'frozen' || (u.usdFrozenBalance || 0) > 0 || (u.etbFrozenBalance || 0) > 0).length;
+  const incomePausedCount = allUsersList.filter(u => u.isIncomePaused && u.isEtbIncomePaused).length;
 
   const vipCounts = {
     vip1: allUsersList.filter(u => (u.vipLevel || 1) === 1).length,
@@ -2164,27 +2683,48 @@ app.get('/api/admin/members', requireAdminAuth, (req, res) => {
     vip6: allUsersList.filter(u => u.vipLevel === 6).length
   };
 
-  const totalPlatformBalance = Number(allUsersList.reduce((sum, u) => sum + (u.balance || 0), 0).toFixed(2));
-  const totalPlatformFrozen = Number(allUsersList.reduce((sum, u) => sum + (u.frozenBalance || 0), 0).toFixed(2));
-  const totalPlatformAssets = Number((totalPlatformBalance + totalPlatformFrozen).toFixed(2));
+  const etbVipDistribution = {
+    vip1: allUsersList.filter(u => (u.etbVipLevel || 1) === 1).length,
+    vip2: allUsersList.filter(u => u.etbVipLevel === 2).length,
+    vip3: allUsersList.filter(u => u.etbVipLevel === 3).length,
+    vip4: allUsersList.filter(u => u.etbVipLevel === 4).length,
+    vip5: allUsersList.filter(u => u.etbVipLevel === 5).length
+  };
 
-  // Compute calculated metrics for each individual member
+  const totalUsdBalance = Number(allUsersList.reduce((sum, u) => sum + (u.usdBalance || 0), 0).toFixed(2));
+  const totalUsdFrozen = Number(allUsersList.reduce((sum, u) => sum + (u.usdFrozenBalance || 0), 0).toFixed(2));
+  const totalUsdAssets = Number((totalUsdBalance + totalUsdFrozen).toFixed(2));
+
+  const totalEtbBalance = Number(allUsersList.reduce((sum, u) => sum + (u.etbBalance || 0), 0).toFixed(2));
+  const totalEtbFrozen = Number(allUsersList.reduce((sum, u) => sum + (u.etbFrozenBalance || 0), 0).toFixed(2));
+  const totalEtbAssets = Number((totalEtbBalance + totalEtbFrozen).toFixed(2));
+
+  const usdActiveMembers = allUsersList.filter(u => (u.usdBalance || 0) >= (currencyConfig.usdMinDeposit || 10)).length;
+  const etbActiveMembers = allUsersList.filter(u => (u.etbBalance || 0) >= (currencyConfig.etbMinDeposit || 2000)).length;
+
   const enrichedMembers = allUsersList.map(u => {
     const userTx = transactions.filter(t => t.userId === u.id);
     const userDeposits = deposits.filter(d => d.userId === u.id || d.username === u.username);
     const userWds = withdrawals.filter(w => w.userId === u.id || w.username === u.username);
     const userPurchases = purchases.filter(p => p.userId === u.id);
 
-    const calculatedTotalDeposit = userDeposits.filter(d => d.status === 'Completed').reduce((sum, d) => sum + d.amount, 0) || u.totalDeposit || 0;
-    const calculatedTotalWd = userWds.filter(w => w.status === 'Completed').reduce((sum, w) => sum + w.amount, 0) || u.totalWithdrawal || 0;
+    const calculatedUsdDeposit = userDeposits.filter(d => (d.currency || 'USD') === 'USD' && (d.status === 'Completed' || d.status === 'Approved')).reduce((sum, d) => sum + d.amount, 0) || u.usdTotalDeposit || 0;
+    const calculatedEtbDeposit = userDeposits.filter(d => d.currency === 'ETB' && (d.status === 'Completed' || d.status === 'Approved')).reduce((sum, d) => sum + d.amount, 0) || u.etbTotalDeposit || 0;
+    const calculatedUsdWd = userWds.filter(w => (w.currency || 'USD') === 'USD' && (w.status === 'Completed' || w.status === 'Approved')).reduce((sum, w) => sum + w.amount, 0) || u.usdTotalWithdrawal || 0;
+    const calculatedEtbWd = userWds.filter(w => w.currency === 'ETB' && (w.status === 'Completed' || w.status === 'Approved')).reduce((sum, w) => sum + w.amount, 0) || u.etbTotalWithdrawal || 0;
     const calculatedPurchases = userPurchases.reduce((sum, p) => sum + (p.totalAmount || 0), 0) || u.totalPurchases || 0;
 
     return {
       ...u,
       status: u.status || 'active',
-      totalAssets: Number(((u.balance || 0) + (u.frozenBalance || 0)).toFixed(2)),
-      totalDeposit: Number(calculatedTotalDeposit.toFixed(2)),
-      totalWithdrawal: Number(calculatedTotalWd.toFixed(2)),
+      usdTotalAssets: Number(((u.usdBalance || 0) + (u.usdFrozenBalance || 0)).toFixed(2)),
+      etbTotalAssets: Number(((u.etbBalance || 0) + (u.etbFrozenBalance || 0)).toFixed(2)),
+      usdTotalDeposit: Number(calculatedUsdDeposit.toFixed(2)),
+      etbTotalDeposit: Number(calculatedEtbDeposit.toFixed(2)),
+      usdTotalWithdrawal: Number(calculatedUsdWd.toFixed(2)),
+      etbTotalWithdrawal: Number(calculatedEtbWd.toFixed(2)),
+      totalDeposit: Number(calculatedUsdDeposit.toFixed(2)),
+      totalWithdrawal: Number(calculatedUsdWd.toFixed(2)),
       totalPurchases: Number(calculatedPurchases.toFixed(2)),
       transactionCount: userTx.length
     };
@@ -2199,10 +2739,19 @@ app.get('/api/admin/members', requireAdminAuth, (req, res) => {
       totalSuspended: suspendedCount,
       totalFrozen: frozenCount,
       totalIncomePaused: incomePausedCount,
-      totalPlatformBalance,
-      totalPlatformFrozen,
-      totalPlatformAssets,
-      vipDistribution: vipCounts
+      totalPlatformBalance: totalUsdBalance,
+      totalPlatformFrozen: totalUsdFrozen,
+      totalPlatformAssets: totalUsdAssets,
+      totalUsdBalance,
+      totalUsdFrozen,
+      totalUsdAssets,
+      totalEtbBalance,
+      totalEtbFrozen,
+      totalEtbAssets,
+      usdActiveMembers,
+      etbActiveMembers,
+      vipDistribution: vipCounts,
+      etbVipDistribution
     },
     members: enrichedMembers
   });
@@ -2250,7 +2799,7 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
     return res.status(400).json({ error: 'Please enter a valid balance adjustment amount greater than 0.' });
   }
 
-  const targetCurrency: 'ETB' | 'USD' = (currency === 'USD' || currency === 'ETB') ? currency : (user.activeCurrency || 'ETB');
+  const targetCurrency: CurrencyCode = String(currency || user.activeCurrency || 'USD').toUpperCase() === 'ETB' ? 'ETB' : 'USD';
   const isUsd = targetCurrency === 'USD';
   const unitLabel = isUsd ? 'USDT' : 'ETB';
   const previousBalance = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
@@ -2264,19 +2813,14 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
   if (action === 'add') {
     if (isUsd) {
       user.usdBalance = Number(((user.usdBalance || 0) + numAmount).toFixed(2));
-      if (user.activeCurrency === 'USD') user.balance = user.usdBalance;
+      user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
     } else {
       user.etbBalance = Number(((user.etbBalance || 0) + numAmount).toFixed(2));
-      if (user.activeCurrency === 'ETB') user.balance = user.etbBalance;
+      user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
     }
-    user.totalAssets = Number((user.balance + (user.frozenBalance || 0)).toFixed(2));
 
-    const threshold = isUsd ? 30 : 2000;
     const currentWorkingBal = isUsd ? user.usdBalance : user.etbBalance;
-    if (user.isIncomePaused && currentWorkingBal >= threshold) {
-      user.isIncomePaused = false;
-      user.incomePauseReason = undefined;
-    }
+    recalculateUserState(user.id);
 
     const txId = `TXN-ADM-CR-${targetCurrency}-${Date.now()}-${randomSuffix}`;
     transaction = {
@@ -2289,8 +2833,8 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
       previousBalance,
       newBalance: currentWorkingBal,
       status: 'completed',
-      title: `Admin Balance Credit: +${numAmount.toLocaleString()} ${unitLabel}`,
-      description: `+${numAmount.toLocaleString()} ${unitLabel} credited to Available Balance by ${operatorName}. Reason: ${actionReason}`,
+      title: `Admin ${targetCurrency} Credit: +${numAmount.toLocaleString()} ${unitLabel}`,
+      description: `+${numAmount.toLocaleString()} ${unitLabel} credited to ${targetCurrency} Available Balance by ${operatorName}. Reason: ${actionReason}`,
       adminAction: 'credit',
       adminReason: actionReason,
       adminOperator: operatorName,
@@ -2303,17 +2847,17 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
 
     broadcastAdminActivity({
       type: 'BALANCE_ADJUSTED',
-      title: 'Balance Credited',
+      title: `${targetCurrency} Balance Credited`,
       description: `+${numAmount.toLocaleString()} ${unitLabel} credited to ${user.username} by ${operatorName}. Reason: ${actionReason}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'user',
       targetId: user.id,
-      data: { userId: user.id, username: user.username, amount: numAmount, action: 'add' }
+      data: { userId: user.id, username: user.username, amount: numAmount, currency: targetCurrency, action: 'add' }
     });
 
     return res.json({
       success: true,
-      message: `Successfully credited +${numAmount.toLocaleString()} ${unitLabel} to ${user.username}'s available balance.`,
+      message: `Successfully credited +${numAmount.toLocaleString()} ${unitLabel} to ${user.username}'s ${targetCurrency} available balance.`,
       user,
       transaction
     });
@@ -2321,27 +2865,20 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
     const availableForDeduct = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
     if (numAmount > availableForDeduct) {
       return res.status(400).json({
-        error: `Insufficient available balance! User ${user.username} has ${availableForDeduct.toLocaleString()} ${unitLabel} available, cannot deduct ${numAmount.toLocaleString()} ${unitLabel}.`
+        error: `Insufficient ${targetCurrency} available balance! User ${user.username} has ${availableForDeduct.toLocaleString()} ${unitLabel} available, cannot deduct ${numAmount.toLocaleString()} ${unitLabel}.`
       });
     }
 
     if (isUsd) {
       user.usdBalance = Number(((user.usdBalance || 0) - numAmount).toFixed(2));
-      if (user.activeCurrency === 'USD') user.balance = user.usdBalance;
+      user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
     } else {
       user.etbBalance = Number(((user.etbBalance || 0) - numAmount).toFixed(2));
-      if (user.activeCurrency === 'ETB') user.balance = user.etbBalance;
+      user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
     }
-    user.totalAssets = Number((user.balance + (user.frozenBalance || 0)).toFixed(2));
 
-    const threshold = isUsd ? 10 : 2000;
     const currentWorkingBal = isUsd ? user.usdBalance : user.etbBalance;
-    if (currentWorkingBal < threshold) {
-      user.isIncomePaused = true;
-      user.incomePauseReason = isUsd
-        ? 'Minimum $10.00 USDT Balance Required to Work and Earn VIP Yield'
-        : 'Minimum 2,000 ETB Account Balance Required to Work and Earn VIP Yield';
-    }
+    recalculateUserState(user.id);
 
     const txId = `TXN-ADM-DR-${targetCurrency}-${Date.now()}-${randomSuffix}`;
     transaction = {
@@ -2354,8 +2891,8 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
       previousBalance,
       newBalance: currentWorkingBal,
       status: 'completed',
-      title: `Admin Balance Deduction: -${numAmount.toLocaleString()} ${unitLabel}`,
-      description: `-${numAmount.toLocaleString()} ${unitLabel} debited from Available Balance by ${operatorName}. Reason: ${actionReason}`,
+      title: `Admin ${targetCurrency} Deduction: -${numAmount.toLocaleString()} ${unitLabel}`,
+      description: `-${numAmount.toLocaleString()} ${unitLabel} debited from ${targetCurrency} Available Balance by ${operatorName}. Reason: ${actionReason}`,
       adminAction: 'debit',
       adminReason: actionReason,
       adminOperator: operatorName,
@@ -2368,17 +2905,17 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
 
     broadcastAdminActivity({
       type: 'BALANCE_ADJUSTED',
-      title: 'Balance Deducted',
+      title: `${targetCurrency} Balance Deducted`,
       description: `-${numAmount.toLocaleString()} ${unitLabel} debited from ${user.username} by ${operatorName}. Reason: ${actionReason}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'user',
       targetId: user.id,
-      data: { userId: user.id, username: user.username, amount: numAmount, action: 'deduct' }
+      data: { userId: user.id, username: user.username, amount: numAmount, currency: targetCurrency, action: 'deduct' }
     });
 
     return res.json({
       success: true,
-      message: `Successfully deducted -${numAmount.toLocaleString()} ${unitLabel} from ${user.username}'s available balance.`,
+      message: `Successfully deducted -${numAmount.toLocaleString()} ${unitLabel} from ${user.username}'s ${targetCurrency} available balance.`,
       user,
       transaction
     });
@@ -2390,7 +2927,7 @@ app.post('/api/admin/members/:id/balance', requireAdminAuth, (req, res) => {
 // POST Admin Reset Member Password
 app.post('/api/admin/members/:id/reset-password', requireAdminAuth, (req, res) => {
   const { id } = req.params;
-  const { newPassword, adminReason } = req.body;
+  const { newPassword } = req.body;
   const user = users[id];
 
   if (!user) return res.status(404).json({ error: 'Member not found' });
@@ -2400,6 +2937,7 @@ app.post('/api/admin/members/:id/reset-password', requireAdminAuth, (req, res) =
   }
 
   const cleanPass = newPassword.trim();
+  (user as any).password = cleanPass;
   user.passwordHint = cleanPass;
 
   persistDb(`Admin Reset Password for Member: ${user.username}`);
@@ -2413,18 +2951,34 @@ app.post('/api/admin/members/:id/reset-password', requireAdminAuth, (req, res) =
   });
 });
 
-// POST Admin Update Member Account Status & Settings
+// POST Admin Update Member Account Status & Settings (Supports both USD and ETB VIP/Pause controls)
 app.post('/api/admin/members/:id/status', requireAdminAuth, (req, res) => {
   const { id } = req.params;
-  const { status, isIncomePaused, incomePauseReason, vipLevel, walletAddress, phone, adminNotes } = req.body;
+  const {
+    status,
+    isIncomePaused,
+    incomePauseReason,
+    isEtbIncomePaused,
+    etbIncomePauseReason,
+    vipLevel,
+    etbVipLevel,
+    customVipOverride,
+    etbCustomVipOverride,
+    activeCurrency,
+    walletAddress,
+    phone,
+    adminNotes
+  } = req.body;
   const user = users[id];
 
   if (!user) return res.status(404).json({ error: 'Member not found' });
 
-  if (status !== undefined) {
-    if (['active', 'suspended', 'frozen'].includes(status)) {
-      user.status = status;
-    }
+  if (status !== undefined && ['active', 'suspended', 'frozen'].includes(status)) {
+    user.status = status;
+  }
+
+  if (activeCurrency === 'USD' || activeCurrency === 'ETB') {
+    user.activeCurrency = activeCurrency;
   }
 
   if (isIncomePaused !== undefined) {
@@ -2436,10 +2990,34 @@ app.post('/api/admin/members/:id/status', requireAdminAuth, (req, res) => {
     }
   }
 
+  if (isEtbIncomePaused !== undefined) {
+    user.isEtbIncomePaused = Boolean(isEtbIncomePaused);
+    if (etbIncomePauseReason) {
+      user.etbIncomePauseReason = etbIncomePauseReason;
+    } else if (!user.isEtbIncomePaused) {
+      user.etbIncomePauseReason = undefined;
+    }
+  }
+
+  if (customVipOverride !== undefined) {
+    user.customVipOverride = Boolean(customVipOverride);
+  }
   if (vipLevel !== undefined) {
     const numLevel = parseInt(vipLevel, 10);
     if (numLevel >= 1 && numLevel <= 6) {
       user.vipLevel = numLevel;
+      if (customVipOverride === undefined) user.customVipOverride = true;
+    }
+  }
+
+  if (etbCustomVipOverride !== undefined) {
+    user.etbCustomVipOverride = Boolean(etbCustomVipOverride);
+  }
+  if (etbVipLevel !== undefined) {
+    const numEtbLevel = parseInt(etbVipLevel, 10);
+    if (numEtbLevel >= 1 && numEtbLevel <= 5) {
+      user.etbVipLevel = numEtbLevel;
+      if (etbCustomVipOverride === undefined) user.etbCustomVipOverride = true;
     }
   }
 
@@ -2456,7 +3034,7 @@ app.post('/api/admin/members/:id/status', requireAdminAuth, (req, res) => {
   }
 
   recalculateUserState(user.id);
-  persistDb(`Admin Updated Status for Member: ${user.username} (Status: ${user.status}, VIP: ${user.vipLevel})`);
+  persistDb(`Admin Updated Status for Member: ${user.username} (Status: ${user.status}, USD VIP: ${user.vipLevel}, ETB VIP: ${user.etbVipLevel})`);
 
   res.json({
     success: true,
@@ -2465,9 +3043,12 @@ app.post('/api/admin/members/:id/status', requireAdminAuth, (req, res) => {
   });
 });
 
-// POST Admin Create New Member Account
+// POST Admin Create New Member Account (Supports USD or ETB initial funding)
 app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
-  const { username, email, phone, password, initialBalance, vipLevel, walletAddress, referralCode, referredBy, adminNotes } = req.body;
+  const {
+    username, email, phone, password, initialBalance, vipLevel, etbVipLevel,
+    walletAddress, referralCode, referredBy, adminNotes, currency
+  } = req.body;
 
   if (!username || !username.trim()) {
     return res.status(400).json({ error: 'Username is required' });
@@ -2481,12 +3062,19 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
 
   const newId = `usr-${Date.now().toString(36)}-${Math.floor(1000 + Math.random() * 9000)}`;
   const initBal = Math.max(0, parseFloat(initialBalance) || 0);
+  const chosenCurrency: CurrencyCode = String(currency || 'USD').toUpperCase() === 'ETB' ? 'ETB' : 'USD';
+  const isEtb = chosenCurrency === 'ETB';
   const vLevel = Math.min(6, Math.max(1, parseInt(vipLevel, 10) || 1));
+  const eLevel = Math.min(5, Math.max(1, parseInt(etbVipLevel, 10) || (isEtb ? computeEtbVipLevel(initBal) : 1)));
   const cleanPass = password?.trim() || `Vip#${Math.floor(100000 + Math.random() * 900000)}`;
 
-  const newUser: User = {
+  const usdInit = isEtb ? 0 : initBal;
+  const etbInit = isEtb ? initBal : 0;
+
+  const newUser: User & { password?: string } = {
     id: newId,
     username: cleanUser,
+    password: cleanPass,
     email: email?.trim() || `${cleanUser.toLowerCase().replace(/[^a-z0-9]/g, '')}@jambase.vip`,
     avatar: `https://images.unsplash.com/photo-${1535713875002 + Math.floor(Math.random() * 1000)}?w=400&auto=format&fit=crop&q=80`,
     phone: phone?.trim() || '+1 (555) 000-0000',
@@ -2494,19 +3082,24 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
     network: 'TRC20',
     balance: initBal,
     frozenBalance: 0.0,
-    usdBalance: initBal,
+    usdBalance: usdInit,
     usdFrozenBalance: 0.0,
-    activeCurrency: 'USD',
+    usdTotalAssets: usdInit,
+    etbBalance: etbInit,
+    etbFrozenBalance: 0.0,
+    etbTotalAssets: etbInit,
+    activeCurrency: chosenCurrency,
     totalAssets: initBal,
     vipLevel: vLevel,
+    etbVipLevel: eLevel,
     referralCode: referralCode?.trim() || `JB${Math.floor(100000 + Math.random() * 900000)}`,
-    referredBy: referredBy?.trim() || 'JAM888',
+    referredBy: referredBy?.trim() || undefined,
     status: 'active',
     validDirectMembersCount: 0,
     totalTeamMembersCount: 0,
     totalTeamDeposit: 0.0,
-    isIncomePaused: initBal < 10,
-    incomePauseReason: initBal < 10 ? 'Minimum $10.00 Account Balance Required to Work and Earn VIP Yield' : undefined,
+    isIncomePaused: usdInit < (currencyConfig.usdMinDeposit || 10),
+    isEtbIncomePaused: etbInit < (currencyConfig.etbMinDeposit || 2000),
     autoCompound: true,
     totalEarnedIncome: 0.0,
     totalVipProfit: 0.0,
@@ -2528,28 +3121,32 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
   users[newId] = newUser;
 
   if (initBal > 0) {
+    const unitLabel = isEtb ? 'ETB' : 'USDT';
     transactions.unshift({
       id: `TXN-ADM-INIT-${Date.now()}`,
       userId: newId,
       type: 'deposit',
       category: 'admin_credit',
       amount: initBal,
+      currency: chosenCurrency,
       previousBalance: 0,
       newBalance: initBal,
       status: 'completed',
-      title: 'Initial Deposit Credit',
-      description: `Initial funding of +$${initBal.toFixed(2)} USDT credited upon member creation.`,
+      title: `Initial ${chosenCurrency} Deposit Credit`,
+      description: `Initial funding of +${initBal.toLocaleString()} ${unitLabel} credited upon member creation.`,
       adminAction: 'credit',
       adminReason: 'Initial Account Provisioning',
       createdAt: new Date().toISOString()
     });
   }
 
-  persistDb(`Admin Created New Member: ${cleanUser} (#${newId})`);
+  recalculateUserState(newId);
+  persistDb(`Admin Created New Member: ${cleanUser} (#${newId}, ${chosenCurrency})`);
 
+  const unitLabel = isEtb ? 'ETB' : 'USDT';
   res.json({
     success: true,
-    message: `New member "${cleanUser}" created successfully with initial balance $${initBal.toFixed(2)} USDT (VIP ${vLevel}).`,
+    message: `New member "${cleanUser}" created successfully (${chosenCurrency} wallet: ${initBal.toLocaleString()} ${unitLabel}).`,
     user: newUser,
     generatedPassword: cleanPass
   });
@@ -2589,29 +3186,26 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     dep.approvedBy = operatorName;
     dep.adminNotes = adminNotes || `Approved by ${operatorName}`;
 
-    const isUsd = dep.currency === 'USD';
+    const isUsd = (dep.currency || 'USD') === 'USD';
     const prevBalance = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
 
-    // Credit available balance NOW upon authorized Admin manual approval into the correct wallet
+    // Credit available balance NOW upon authorized Admin manual approval into the exact matching wallet
     if (isUsd) {
       user.usdBalance = Number(((user.usdBalance || 0) + dep.amount).toFixed(2));
       user.usdTotalDeposit = Number(((user.usdTotalDeposit || 0) + dep.amount).toFixed(2));
+      user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
+      user.totalDeposit = Number(((user.totalDeposit || 0) + dep.amount).toFixed(2));
     } else {
       user.etbBalance = Number(((user.etbBalance || 0) + dep.amount).toFixed(2));
       user.etbTotalDeposit = Number(((user.etbTotalDeposit || 0) + dep.amount).toFixed(2));
+      user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
     }
-    user.totalDeposit = Number(((user.totalDeposit || 0) + dep.amount).toFixed(2));
 
-    // Restore active income status if minimum threshold is reached
     const workingBalance = isUsd ? user.usdBalance : user.etbBalance;
-    const minRequired = isUsd ? 30 : 2000;
-    if (user.isIncomePaused && workingBalance >= minRequired) {
-      user.isIncomePaused = false;
-      user.incomePauseReason = undefined;
-    }
+    const formattedAmt = isUsd ? `$${dep.amount.toFixed(2)} USDT` : `${dep.amount.toLocaleString()} ETB`;
 
     // Update matching pending transaction or create a completed transaction record
-    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && t.userId === user.id)));
+    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.txHash && dep.referenceNumber && t.txHash === dep.referenceNumber && t.userId === user.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && (t.currency || 'USD') === (dep.currency || 'USD') && t.userId === user.id)));
     if (tx) {
       tx.status = 'completed';
       tx.currency = isUsd ? 'USD' : 'ETB';
@@ -2632,8 +3226,8 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
         previousBalance: prevBalance,
         newBalance: workingBalance,
         status: 'completed',
-        title: isUsd ? `USDT (${dep.network}) Recharge Approved` : `CBE Recharge Approved`,
-        description: `Recharge #${dep.id} of +${isUsd ? `$${dep.amount.toFixed(2)} USDT` : `${dep.amount.toLocaleString()} ETB`} verified and credited to ${isUsd ? 'USD' : 'ETB'} wallet by Admin.`,
+        title: isUsd ? `USDT (${dep.network}) Recharge Approved` : `CBE ETB Deposit Approved`,
+        description: `Deposit #${dep.id} of +${formattedAmt} verified and credited to ${isUsd ? 'USD' : 'ETB'} wallet by Admin.`,
         adminAction: 'credit',
         adminOperator: operatorName,
         adminReason: `Manual Approval by ${operatorName}`,
@@ -2645,13 +3239,12 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     if (user.inviterId) {
       recalculateUserState(user.inviterId);
     }
-    persistDb(`Admin Approved Recharge: #${dep.id} (+${dep.amount} ${isUsd ? 'USD' : 'ETB'}) for ${user.username}`);
+    persistDb(`Admin Approved Recharge: #${dep.id} (+${formattedAmt}) for ${user.username}`);
 
-    // Instantly broadcast deposit approval
     broadcastAdminActivity({
       type: 'DEPOSIT_APPROVED',
-      title: 'Recharge Approved',
-      description: `Recharge #${dep.id} of $${dep.amount.toFixed(2)} USDT APPROVED for ${user.username} by ${operatorName}`,
+      title: isUsd ? 'USD Recharge Approved' : 'ETB Deposit Approved',
+      description: `Deposit #${dep.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'deposit',
       targetId: dep.id,
@@ -2660,7 +3253,7 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
 
     return res.json({
       success: true,
-      message: `Recharge request #${dep.id} for ${isUsd ? `$${dep.amount.toFixed(2)} USDT` : `${dep.amount.toLocaleString()} ETB`} has been successfully APPROVED and credited to ${user.username}'s ${isUsd ? 'USD' : 'ETB'} wallet.`,
+      message: `Deposit request #${dep.id} for ${formattedAmt} has been APPROVED and credited to ${user.username}'s ${isUsd ? 'USD' : 'ETB'} wallet.`,
       deposit: dep,
       user
     });
@@ -2672,10 +3265,10 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     dep.rejectReason = rejectReason || 'Administrative rejection (Payment verification unconfirmed)';
     dep.adminNotes = adminNotes || `Rejected by ${operatorName}`;
 
-    const isUsd = dep.currency === 'USD';
+    const isUsd = (dep.currency || 'USD') === 'USD';
+    const formattedAmt = isUsd ? `$${dep.amount.toFixed(2)} USDT` : `${dep.amount.toLocaleString()} ETB`;
 
-    // Available balance is NOT credited.
-    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && t.userId === user.id)));
+    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.txHash && dep.referenceNumber && t.txHash === dep.referenceNumber && t.userId === user.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && (t.currency || 'USD') === (dep.currency || 'USD') && t.userId === user.id)));
     if (tx) {
       tx.status = 'rejected';
       tx.adminAction = 'status_change';
@@ -2684,13 +3277,12 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     }
 
     recalculateUserState(user.id);
-    persistDb(`Admin Rejected Recharge: #${dep.id} (${dep.amount} ${isUsd ? 'USD' : 'ETB'}) for ${user.username}`);
+    persistDb(`Admin Rejected Recharge: #${dep.id} (${formattedAmt}) for ${user.username}`);
 
-    // Instantly broadcast deposit rejection
     broadcastAdminActivity({
       type: 'DEPOSIT_REJECTED',
-      title: 'Recharge Rejected',
-      description: `Recharge #${dep.id} of $${dep.amount.toFixed(2)} USDT REJECTED for ${user.username}. Reason: ${dep.rejectReason}`,
+      title: isUsd ? 'USD Recharge Rejected' : 'ETB Deposit Rejected',
+      description: `Deposit #${dep.id} of ${formattedAmt} REJECTED for ${user.username}. Reason: ${dep.rejectReason}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'deposit',
       targetId: dep.id,
@@ -2699,7 +3291,7 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
 
     return res.json({
       success: true,
-      message: `Recharge request #${dep.id} for ${isUsd ? `$${dep.amount.toFixed(2)} USDT` : `${dep.amount.toLocaleString()} ETB`} has been REJECTED.`,
+      message: `Deposit request #${dep.id} for ${formattedAmt} has been REJECTED.`,
       deposit: dep,
       user
     });
@@ -2710,10 +3302,9 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
 });
 
 // Admin: Process Withdrawal (Approve, Complete, or Reject)
-// Under NO circumstances are withdrawals auto-approved. Admin manual approval is mandatory.
 app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
   const { id } = req.params;
-  const { action, rejectReason, adminNotes, adminOperator } = req.body; // 'Approve' | 'Reject' | 'Complete'
+  const { action, rejectReason, adminNotes, adminOperator } = req.body;
   const operatorName = adminOperator || 'SuperAdmin';
 
   const wd = withdrawals.find(w => w.id === id);
@@ -2721,7 +3312,6 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     return res.status(404).json({ error: `Withdrawal request "${id}" not found in the platform database.` });
   }
 
-  // Strict Idempotency Check: Prevent duplicate approval / double deduction / multiple refunds
   if (wd.status === 'Completed' || wd.status === 'Rejected' || (action === 'Approve' && wd.status === 'Approved')) {
     return res.status(400).json({
       error: `Duplicate action rejected: Withdrawal request #${wd.id} has already been ${wd.status.toLowerCase()} on ${wd.processedAt ? new Date(wd.processedAt).toLocaleString() : 'a previous action'}.`
@@ -2733,7 +3323,8 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     return res.status(404).json({ error: `Associated member account for withdrawal #${wd.id} was not found.` });
   }
 
-  const isUsd = wd.currency === 'USD';
+  const isUsd = (wd.currency || 'USD') === 'USD';
+  const formattedAmt = isUsd ? `$${wd.amount.toFixed(2)} USDT` : `${wd.amount.toLocaleString()} ETB`;
 
   if (action === 'Approve' || action === 'Complete') {
     wd.status = 'Approved';
@@ -2741,18 +3332,16 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     wd.approvedBy = operatorName;
     wd.adminNotes = adminNotes || `Approved by ${operatorName}`;
 
-    // Finalize withdrawal deduction from frozen balance permanently in the right currency
     if (isUsd) {
       user.usdFrozenBalance = Number(Math.max(0, (user.usdFrozenBalance || 0) - wd.amount).toFixed(2));
       user.usdTotalWithdrawal = Number(((user.usdTotalWithdrawal || 0) + wd.amount).toFixed(2));
+      user.totalWithdrawal = Number(((user.totalWithdrawal || 0) + wd.amount).toFixed(2));
     } else {
       user.etbFrozenBalance = Number(Math.max(0, (user.etbFrozenBalance || 0) - wd.amount).toFixed(2));
       user.etbTotalWithdrawal = Number(((user.etbTotalWithdrawal || 0) + wd.amount).toFixed(2));
     }
-    user.totalWithdrawal = Number(((user.totalWithdrawal || 0) + wd.amount).toFixed(2));
 
-    // Update related pending transaction to completed
-    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && t.userId === user.id));
+    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && (t.currency || 'USD') === (wd.currency || 'USD') && t.userId === user.id));
     if (tx) {
       tx.status = 'completed';
       tx.currency = isUsd ? 'USD' : 'ETB';
@@ -2761,25 +3350,13 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
       tx.adminReason = `Withdrawal Approved and Payout Dispatched by ${operatorName}`;
     }
 
-    // Check minimum threshold for current currency
-    const workingBalance = isUsd ? user.usdBalance : user.etbBalance;
-    const minRequired = isUsd ? 10 : 2000;
-    if (workingBalance < minRequired) {
-      user.isIncomePaused = true;
-      user.incomePauseReason = isUsd
-        ? 'Minimum $10.00 USDT Balance Required to Work and Earn VIP Yield'
-        : 'Minimum 2,000 ETB Balance Required to Work and Earn VIP Yield';
-    }
-
     recalculateUserState(user.id);
-    recalculateUserState(user.id);
-    persistDb(`Admin Approved Withdrawal: #${wd.id} (${wd.amount} ${isUsd ? 'USD' : 'ETB'}) for ${user.username}`);
+    persistDb(`Admin Approved Withdrawal: #${wd.id} (${formattedAmt}) for ${user.username}`);
 
-    // Instantly broadcast withdrawal approval
     broadcastAdminActivity({
       type: 'WITHDRAWAL_APPROVED',
-      title: 'Withdrawal Approved',
-      description: `Withdrawal #${wd.id} of $${wd.amount.toFixed(2)} USDT APPROVED for ${user.username} by ${operatorName}`,
+      title: isUsd ? 'USD Withdrawal Approved' : 'ETB Withdrawal Approved',
+      description: `Withdrawal #${wd.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'withdrawal',
       targetId: wd.id,
@@ -2788,7 +3365,7 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
 
     return res.json({
       success: true,
-      message: `Withdrawal request #${wd.id} for ${isUsd ? `$${wd.amount.toFixed(2)} USDT` : `${wd.amount.toLocaleString()} ETB`} has been APPROVED and finalized.`,
+      message: `Withdrawal request #${wd.id} for ${formattedAmt} has been APPROVED and finalized.`,
       withdrawal: wd,
       user
     });
@@ -2800,7 +3377,6 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     wd.rejectReason = rejectReason || 'Administrative rejection (Invalid destination address or security hold)';
     wd.adminNotes = adminNotes || `Rejected by ${operatorName}`;
 
-    // Restore held/reserved frozen funds back to member's available balance safely in the right currency
     const prevBalance = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
     if (isUsd) {
       user.usdFrozenBalance = Number(Math.max(0, (user.usdFrozenBalance || 0) - wd.amount).toFixed(2));
@@ -2811,14 +3387,8 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     }
 
     const workingBalance = isUsd ? user.usdBalance : user.etbBalance;
-    const minRequired = isUsd ? 30 : 2000;
-    if (user.isIncomePaused && workingBalance >= minRequired) {
-      user.isIncomePaused = false;
-      user.incomePauseReason = undefined;
-    }
 
-    // Update matching pending transaction to rejected
-    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && t.userId === user.id));
+    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && (t.currency || 'USD') === (wd.currency || 'USD') && t.userId === user.id));
     if (tx) {
       tx.status = 'rejected';
       tx.adminAction = 'status_change';
@@ -2826,7 +3396,6 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
       tx.adminOperator = operatorName;
     }
 
-    // Create explicit Refund Transaction Record in member ledger
     const refundTxId = generateUniqueId('TXN-WD-REFUND');
     transactions.unshift({
       id: refundTxId,
@@ -2840,7 +3409,7 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
       newBalance: workingBalance,
       status: 'completed',
       title: isUsd ? `Withdrawal Refund: #${wd.id} (USDT)` : `Withdrawal Refund: #${wd.id} (ETB)`,
-      description: `+${isUsd ? `$${wd.amount.toFixed(2)} USDT` : `${wd.amount.toLocaleString()} ETB`} restored to ${isUsd ? 'USD' : 'ETB'} available balance. Reason: ${wd.rejectReason}`,
+      description: `+${formattedAmt} restored to ${isUsd ? 'USD' : 'ETB'} available balance. Reason: ${wd.rejectReason}`,
       adminAction: 'credit',
       adminOperator: operatorName,
       adminReason: `Withdrawal Rejected & Refunded: ${wd.rejectReason}`,
@@ -2848,13 +3417,12 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     });
 
     recalculateUserState(user.id);
-    persistDb(`Admin Rejected Withdrawal & Refunded Funds: #${wd.id} (${wd.amount} ${isUsd ? 'USD' : 'ETB'}) for ${user.username}`);
+    persistDb(`Admin Rejected Withdrawal & Refunded Funds: #${wd.id} (${formattedAmt}) for ${user.username}`);
 
-    // Instantly broadcast withdrawal rejection
     broadcastAdminActivity({
       type: 'WITHDRAWAL_REJECTED',
-      title: 'Withdrawal Rejected & Refunded',
-      description: `Withdrawal #${wd.id} of $${wd.amount.toFixed(2)} USDT REJECTED for ${user.username}. Balance safely refunded. Reason: ${wd.rejectReason}`,
+      title: isUsd ? 'USD Withdrawal Rejected' : 'ETB Withdrawal Rejected',
+      description: `Withdrawal #${wd.id} of ${formattedAmt} REJECTED for ${user.username}. Balance safely refunded. Reason: ${wd.rejectReason}`,
       performedBy: `admin:${operatorName}`,
       targetType: 'withdrawal',
       targetId: wd.id,
@@ -2863,7 +3431,7 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
 
     return res.json({
       success: true,
-      message: `Withdrawal request #${wd.id} for ${isUsd ? `$${wd.amount.toFixed(2)} USDT` : `${wd.amount.toLocaleString()} ETB`} has been REJECTED. Reserved funds have been safely restored to ${user.username}'s ${isUsd ? 'USD' : 'ETB'} available balance.`,
+      message: `Withdrawal request #${wd.id} for ${formattedAmt} has been REJECTED. Reserved funds have been restored to ${user.username}'s ${isUsd ? 'USD' : 'ETB'} available balance.`,
       withdrawal: wd,
       user
     });
@@ -2900,10 +3468,11 @@ app.post('/api/admin/referrals/:id/toggle-valid', requireAdminAuth, (req, res) =
 
 // POST Admin Distribute Multi-Tier Referral Commission (Protected with requireAdminAuth)
 app.post('/api/admin/distribute-team-commission', requireAdminAuth, (req, res) => {
-  const { targetUserId, sourceMemberId, sourceMemberName, tierLevel, baseAmount, notes } = req.body;
+  const { targetUserId, sourceMemberId, sourceMemberName, tierLevel, baseAmount, notes, currency } = req.body;
   const userToCredit = targetUserId || PRIMARY_USER_ID;
   const tier = (parseInt(tierLevel, 10) || 1) as 1 | 2 | 3;
   const base = parseFloat(baseAmount) || 100.0;
+  const targetCurrency: CurrencyCode = String(currency || 'USD').toUpperCase() === 'ETB' ? 'ETB' : 'USD';
 
   const result = creditTeamCommission(
     userToCredit,
@@ -2911,7 +3480,8 @@ app.post('/api/admin/distribute-team-commission', requireAdminAuth, (req, res) =
     sourceMemberName || 'Team_Member',
     tier,
     base,
-    notes
+    notes,
+    targetCurrency
   );
 
   if (!result) {
@@ -2919,12 +3489,161 @@ app.post('/api/admin/distribute-team-commission', requireAdminAuth, (req, res) =
   }
 
   const updatedUser = recalculateUserState(userToCredit);
+  const formattedComm = targetCurrency === 'ETB'
+    ? `${result.commissionAmount.toLocaleString()} ETB`
+    : `$${result.commissionAmount.toFixed(2)} USDT`;
 
   res.json({
     success: true,
-    message: `Credited +$${result.commissionAmount.toFixed(2)} USDT commission (Tier ${tier}) to ${updatedUser?.username || userToCredit}`,
+    message: `Credited +${formattedComm} commission (Tier ${tier}) to ${updatedUser?.username || userToCredit}`,
     result,
     user: updatedUser
+  });
+});
+
+// GET & PUT Admin Dual-Currency Configuration (ETB limits, fee rates, Crypto payout toggle & rate)
+app.get('/api/admin/currency-config', requireAdminAuth, (req, res) => {
+  res.json({
+    success: true,
+    config: currencyConfig,
+    cbeBankInfo: ETB_CBE_BANK_INFO,
+    etbVipTiers: ETB_VIP_TIERS,
+    usdVipTiers: VIP_TIERS
+  });
+});
+
+app.put('/api/admin/currency-config', requireAdminAuth, (req, res) => {
+  const {
+    etbMinDeposit,
+    etbMinWithdrawal,
+    etbWithdrawalFeeRate,
+    etbCryptoWithdrawEnabled,
+    etbToUsdRate,
+    usdMinDeposit,
+    usdMinWithdrawal,
+    usdWithdrawalFeeRate
+  } = req.body || {};
+
+  const nextConfig: PlatformCurrencyConfig = { ...currencyConfig };
+
+  if (etbMinDeposit !== undefined) {
+    const val = parseFloat(etbMinDeposit);
+    if (isNaN(val) || val < 100) return res.status(400).json({ error: 'ETB minimum deposit must be at least 100 ETB.' });
+    nextConfig.etbMinDeposit = val;
+  }
+  if (etbMinWithdrawal !== undefined) {
+    const val = parseFloat(etbMinWithdrawal);
+    if (isNaN(val) || val < 1) return res.status(400).json({ error: 'ETB minimum withdrawal must be at least 1 ETB.' });
+    nextConfig.etbMinWithdrawal = val;
+  }
+  if (etbWithdrawalFeeRate !== undefined) {
+    const val = parseFloat(etbWithdrawalFeeRate);
+    if (isNaN(val) || val < 0 || val > 0.5) return res.status(400).json({ error: 'ETB withdrawal fee rate must be between 0 and 0.5 (0% to 50%).' });
+    nextConfig.etbWithdrawalFeeRate = val;
+  }
+  if (etbCryptoWithdrawEnabled !== undefined) {
+    nextConfig.etbCryptoWithdrawEnabled = Boolean(etbCryptoWithdrawEnabled);
+  }
+  if (etbToUsdRate !== undefined) {
+    const val = parseFloat(etbToUsdRate);
+    if (isNaN(val) || val <= 0) return res.status(400).json({ error: 'ETB to USDT payout rate must be greater than 0.' });
+    nextConfig.etbToUsdRate = val;
+  }
+  if (usdMinDeposit !== undefined) {
+    const val = parseFloat(usdMinDeposit);
+    if (isNaN(val) || val < 1) return res.status(400).json({ error: 'USD minimum deposit must be at least $1 USDT.' });
+    nextConfig.usdMinDeposit = val;
+  }
+  if (usdMinWithdrawal !== undefined) {
+    const val = parseFloat(usdMinWithdrawal);
+    if (isNaN(val) || val < 1) return res.status(400).json({ error: 'USD minimum withdrawal must be at least $1 USDT.' });
+    nextConfig.usdMinWithdrawal = val;
+  }
+  if (usdWithdrawalFeeRate !== undefined) {
+    const val = parseFloat(usdWithdrawalFeeRate);
+    if (isNaN(val) || val < 0 || val > 0.5) return res.status(400).json({ error: 'USD withdrawal fee rate must be between 0 and 0.5.' });
+    nextConfig.usdWithdrawalFeeRate = val;
+  }
+
+  nextConfig.updatedAt = new Date().toISOString();
+  nextConfig.updatedBy = 'SuperAdmin';
+  currencyConfig = nextConfig;
+
+  Object.keys(users).forEach(uid => recalculateUserState(uid));
+  persistDb('Admin Updated Dual-Currency Configuration');
+
+  broadcastAdminActivity({
+    type: 'CURRENCY_CONFIG_UPDATED',
+    title: 'Dual-Currency Config Updated',
+    description: `Admin updated ETB/USD configuration (Min ETB WD: ${currencyConfig.etbMinWithdrawal} ETB, Crypto Payout: ${currencyConfig.etbCryptoWithdrawEnabled ? `ON @ ${currencyConfig.etbToUsdRate} ETB/USDT` : 'OFF'})`,
+    performedBy: 'admin:SuperAdmin',
+    targetType: 'system',
+    targetId: 'currency-config',
+    data: currencyConfig
+  });
+
+  res.json({
+    success: true,
+    message: 'Dual-currency settings saved successfully.',
+    config: currencyConfig
+  });
+});
+
+// GET Admin Separate ETB Analytics & Financial Report
+app.get('/api/admin/reports/etb', requireAdminAuth, (req, res) => {
+  const allUsersList = Object.values(users);
+  const etbDeposits = deposits.filter(d => d.currency === 'ETB');
+  const etbWithdrawals = withdrawals.filter(w => w.currency === 'ETB');
+  const etbIncomeRecords = incomeRecords.filter(r => r.currency === 'ETB');
+  const etbTransactions = transactions.filter(t => t.currency === 'ETB');
+
+  const totalEtbAvailable = Number(allUsersList.reduce((s, u) => s + (u.etbBalance || 0), 0).toFixed(2));
+  const totalEtbFrozen = Number(allUsersList.reduce((s, u) => s + (u.etbFrozenBalance || 0), 0).toFixed(2));
+  const totalEtbAssets = Number((totalEtbAvailable + totalEtbFrozen).toFixed(2));
+
+  const approvedEtbDeposits = etbDeposits.filter(d => d.status === 'Approved' || d.status === 'Completed');
+  const pendingEtbDeposits = etbDeposits.filter(d => d.status === 'Pending');
+  const approvedEtbWithdrawals = etbWithdrawals.filter(w => w.status === 'Approved' || w.status === 'Completed');
+  const pendingEtbWithdrawals = etbWithdrawals.filter(w => w.status === 'Pending');
+
+  const etbVipProfitsTotal = Number(etbIncomeRecords.filter(r => r.categoryType === 'vip_profit' || r.categoryType === 'ticket').reduce((s, r) => s + r.incomeAmount, 0).toFixed(2));
+  const etbTeamCommissionsTotal = Number(etbIncomeRecords.filter(r => r.categoryType === 'team_commission').reduce((s, r) => s + r.incomeAmount, 0).toFixed(2));
+
+  const etbVipDistribution = {
+    vip1: allUsersList.filter(u => (u.etbVipLevel || 1) === 1).length,
+    vip2: allUsersList.filter(u => u.etbVipLevel === 2).length,
+    vip3: allUsersList.filter(u => u.etbVipLevel === 3).length,
+    vip4: allUsersList.filter(u => u.etbVipLevel === 4).length,
+    vip5: allUsersList.filter(u => u.etbVipLevel === 5).length
+  };
+
+  res.json({
+    success: true,
+    generatedAt: new Date().toISOString(),
+    config: currencyConfig,
+    cbeBankInfo: ETB_CBE_BANK_INFO,
+    totals: {
+      totalEtbAvailable,
+      totalEtbFrozen,
+      totalEtbAssets,
+      activeEtbMembers: allUsersList.filter(u => (u.etbBalance || 0) >= (currencyConfig.etbMinDeposit || 2000)).length,
+      approvedDepositsCount: approvedEtbDeposits.length,
+      approvedDepositsAmount: Number(approvedEtbDeposits.reduce((s, d) => s + d.amount, 0).toFixed(2)),
+      pendingDepositsCount: pendingEtbDeposits.length,
+      pendingDepositsAmount: Number(pendingEtbDeposits.reduce((s, d) => s + d.amount, 0).toFixed(2)),
+      approvedWithdrawalsCount: approvedEtbWithdrawals.length,
+      approvedWithdrawalsAmount: Number(approvedEtbWithdrawals.reduce((s, w) => s + w.amount, 0).toFixed(2)),
+      pendingWithdrawalsCount: pendingEtbWithdrawals.length,
+      pendingWithdrawalsAmount: Number(pendingEtbWithdrawals.reduce((s, w) => s + w.amount, 0).toFixed(2)),
+      bankWithdrawalsCount: etbWithdrawals.filter(w => w.payoutMethod !== 'CRYPTO').length,
+      cryptoWithdrawalsCount: etbWithdrawals.filter(w => w.payoutMethod === 'CRYPTO').length,
+      etbVipProfitsTotal,
+      etbTeamCommissionsTotal
+    },
+    etbVipDistribution,
+    recentEtbDeposits: etbDeposits.slice(0, 30),
+    recentEtbWithdrawals: etbWithdrawals.slice(0, 30),
+    recentEtbTransactions: etbTransactions.slice(0, 50)
   });
 });
 
@@ -3149,8 +3868,10 @@ app.put('/api/user/profile', (req, res) => {
   // CRITICAL FINANCIAL SECURITY: Explicitly reject any attempt to pass protected financial fields
   const forbiddenFields = [
     'balance', 'etbBalance', 'usdBalance', 'frozenBalance', 'etbFrozenBalance',
-    'usdFrozenBalance', 'totalAssets', 'vipLevel', 'totalDeposit', 'totalWithdrawal',
-    'totalEarnedIncome', 'todayEarnedIncome', 'totalVipProfit', 'totalTeamCommission'
+    'usdFrozenBalance', 'totalAssets', 'usdTotalAssets', 'etbTotalAssets',
+    'vipLevel', 'etbVipLevel', 'customVipOverride', 'etbCustomVipOverride',
+    'totalDeposit', 'totalWithdrawal', 'totalEarnedIncome', 'todayEarnedIncome',
+    'totalVipProfit', 'totalTeamCommission'
   ];
   for (const field of forbiddenFields) {
     if (req.body[field] !== undefined) {
@@ -3181,8 +3902,10 @@ app.put('/api/user/security', (req, res) => {
   // CRITICAL FINANCIAL SECURITY: Explicitly reject any attempt to pass protected financial fields
   const forbiddenFields = [
     'balance', 'etbBalance', 'usdBalance', 'frozenBalance', 'etbFrozenBalance',
-    'usdFrozenBalance', 'totalAssets', 'vipLevel', 'totalDeposit', 'totalWithdrawal',
-    'totalEarnedIncome', 'todayEarnedIncome', 'totalVipProfit', 'totalTeamCommission'
+    'usdFrozenBalance', 'totalAssets', 'usdTotalAssets', 'etbTotalAssets',
+    'vipLevel', 'etbVipLevel', 'customVipOverride', 'etbCustomVipOverride',
+    'totalDeposit', 'totalWithdrawal', 'totalEarnedIncome', 'todayEarnedIncome',
+    'totalVipProfit', 'totalTeamCommission'
   ];
   for (const field of forbiddenFields) {
     if (req.body[field] !== undefined) {

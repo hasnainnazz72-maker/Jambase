@@ -38,6 +38,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
   onSetActionMsg
 }) => {
   const [filterStatus, setFilterStatus] = useState<'All' | 'Pending' | 'Approved' | 'Completed' | 'Rejected'>('All');
+  const [filterCurrency, setFilterCurrency] = useState<'ALL' | 'USD' | 'ETB'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -50,6 +51,12 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
   const [selectedForRejection, setSelectedForRejection] = useState<WithdrawalRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('Payment verification unconfirmed / Security check required');
   const [rejectNotes, setRejectNotes] = useState('');
+
+  const isEtbWithdrawal = (wd: WithdrawalRequest) => wd.currency === 'ETB';
+  const formatWdAmt = (amt: number, wd: WithdrawalRequest) =>
+    isEtbWithdrawal(wd)
+      ? `${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
+      : `$${amt.toFixed(2)} USDT`;
 
   const handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
@@ -65,7 +72,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
     try {
       await api.processWithdrawal(selectedForApproval.id, 'Complete', undefined, approvalNotes);
       onSetActionMsg({
-        text: `✓ Withdrawal #${selectedForApproval.id} for $${selectedForApproval.amount.toFixed(2)} USDT has been APPROVED and finalized!`
+        text: `✓ Withdrawal #${selectedForApproval.id} for ${formatWdAmt(selectedForApproval.amount, selectedForApproval)} has been APPROVED and finalized!`
       });
       setSelectedForApproval(null);
       setApprovalNotes('');
@@ -83,8 +90,9 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
     setProcessingAction(true);
     try {
       await api.processWithdrawal(selectedForRejection.id, 'Reject', rejectReason, rejectNotes);
+      const walletLabel = isEtbWithdrawal(selectedForRejection) ? 'ETB wallet' : 'USD wallet';
       onSetActionMsg({
-        text: `Withdrawal #${selectedForRejection.id} rejected. Reserved funds ($${selectedForRejection.amount.toFixed(2)} USDT) have been refunded to member's Available Balance.`
+        text: `Withdrawal #${selectedForRejection.id} rejected. Reserved funds (${formatWdAmt(selectedForRejection.amount, selectedForRejection)}) have been refunded to member's ${walletLabel}.`
       });
       setSelectedForRejection(null);
       setRejectReason('Payment verification unconfirmed / Security check required');
@@ -100,6 +108,11 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
 
   // Filter and search logic
   const filteredWithdrawals = withdrawals.filter((wd) => {
+    const wdCurrency = wd.currency === 'ETB' ? 'ETB' : 'USD';
+    if (filterCurrency !== 'ALL' && wdCurrency !== filterCurrency) {
+      return false;
+    }
+
     const matchesStatus =
       filterStatus === 'All'
         ? true
@@ -115,6 +128,9 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
       wd.username.toLowerCase().includes(query) ||
       wd.userId.toLowerCase().includes(query) ||
       (wd.walletAddress && wd.walletAddress.toLowerCase().includes(query)) ||
+      (wd.accountNumber && wd.accountNumber.toLowerCase().includes(query)) ||
+      (wd.accountHolder && wd.accountHolder.toLowerCase().includes(query)) ||
+      (wd.bankName && wd.bankName.toLowerCase().includes(query)) ||
       (wd.userEmail && wd.userEmail.toLowerCase().includes(query)) ||
       (wd.userPhone && wd.userPhone.toLowerCase().includes(query)) ||
       (wd.txId && wd.txId.toLowerCase().includes(query)) ||
@@ -126,6 +142,8 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
   const pendingCount = withdrawals.filter((w) => w.status === 'Pending').length;
   const approvedCount = withdrawals.filter((w) => w.status === 'Approved' || w.status === 'Completed').length;
   const rejectedCount = withdrawals.filter((w) => w.status === 'Rejected').length;
+  const etbPendingCount = withdrawals.filter((w) => w.currency === 'ETB' && w.status === 'Pending').length;
+  const usdPendingCount = withdrawals.filter((w) => w.currency !== 'ETB' && w.status === 'Pending').length;
 
   return (
     <div className="space-y-5">
@@ -161,36 +179,62 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-center justify-between bg-black/40 p-3 rounded-2xl border border-neutral-850">
-        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-          <Filter size={14} className="text-neutral-400 mr-1 hidden sm:inline-block" />
-          {(['All', 'Pending', 'Completed', 'Rejected'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setFilterStatus(st)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                filterStatus === st
-                  ? st === 'Pending'
-                    ? 'bg-amber-400 text-black shadow-md shadow-amber-500/20'
-                    : st === 'Completed'
-                    ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/20'
-                    : st === 'Rejected'
-                    ? 'bg-red-500 text-white shadow-md shadow-red-500/20'
-                    : 'bg-white text-black'
-                  : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
-              }`}
-            >
-              {st}
-              {st === 'Pending' && pendingCount > 0 && ` (${pendingCount})`}
-            </button>
-          ))}
+      <div className="flex flex-col lg:flex-row gap-3 items-center justify-between bg-black/40 p-3 rounded-2xl border border-neutral-850">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex items-center gap-1 bg-neutral-900 border border-neutral-800 p-1 rounded-xl">
+            {([
+              { id: 'ALL', label: 'All' },
+              { id: 'USD', label: `USD (${usdPendingCount})` },
+              { id: 'ETB', label: `ETB (${etbPendingCount})` }
+            ] as const).map((cur) => (
+              <button
+                key={cur.id}
+                onClick={() => setFilterCurrency(cur.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all ${
+                  filterCurrency === cur.id
+                    ? cur.id === 'ETB'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : cur.id === 'USD'
+                      ? 'bg-blue-500 text-white'
+                      : 'bg-[#E5A93C] text-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {cur.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Filter size={14} className="text-neutral-400 mr-1 hidden sm:inline-block" />
+            {(['All', 'Pending', 'Completed', 'Rejected'] as const).map((st) => (
+              <button
+                key={st}
+                onClick={() => setFilterStatus(st)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  filterStatus === st
+                    ? st === 'Pending'
+                      ? 'bg-amber-400 text-black shadow-md shadow-amber-500/20'
+                      : st === 'Completed'
+                      ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/20'
+                      : st === 'Rejected'
+                      ? 'bg-red-500 text-white shadow-md shadow-red-500/20'
+                      : 'bg-white text-black'
+                    : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
+                }`}
+              >
+                {st}
+                {st === 'Pending' && pendingCount > 0 && ` (${pendingCount})`}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full lg:w-72">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500" />
           <input
             type="text"
-            placeholder="Search ID, member, wallet..."
+            placeholder="Search ID, member, bank, wallet..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 bg-neutral-950 border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#E5A93C]"
@@ -274,20 +318,35 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
                   </div>
 
                   <div className="text-right space-y-1">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
-                        isApproved
-                          ? 'bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/40'
-                          : isPending
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse'
-                          : 'bg-red-500/20 text-red-300 border border-red-500/30'
-                      }`}
-                    >
-                      {isApproved ? <CheckCircle2 size={12} /> : isPending ? <Clock size={12} /> : <XCircle size={12} />}
-                      <span>{wd.status}</span>
-                    </span>
-                    <div className="text-lg font-black text-white tracking-tight">
-                      ${wd.amount.toFixed(2)} <span className="text-xs font-bold text-neutral-400">USDT</span>
+                    <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${
+                          isEtbWithdrawal(wd)
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                        }`}
+                      >
+                        {isEtbWithdrawal(wd)
+                          ? wd.payoutMethod === 'CRYPTO'
+                            ? 'ETB → USDT PAYOUT'
+                            : 'ETB • LOCAL BANK'
+                          : 'USD • CRYPTO'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                          isApproved
+                            ? 'bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/40'
+                            : isPending
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse'
+                            : 'bg-red-500/20 text-red-300 border border-red-500/30'
+                        }`}
+                      >
+                        {isApproved ? <CheckCircle2 size={12} /> : isPending ? <Clock size={12} /> : <XCircle size={12} />}
+                        <span>{wd.status}</span>
+                      </span>
+                    </div>
+                    <div className="text-lg font-black text-white tracking-tight font-mono">
+                      {formatWdAmt(wd.amount, wd)}
                     </div>
                   </div>
                 </div>
@@ -310,9 +369,11 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
 
                   <div className="space-y-0.5 col-span-2 sm:col-span-1">
                     <span className="text-[10px] text-neutral-400 font-sans block flex items-center gap-1">
-                      <DollarSign size={10} className="text-[#E5A93C]" /> Avail. Balance
+                      <DollarSign size={10} className="text-[#E5A93C]" /> {isEtbWithdrawal(wd) ? 'ETB Avail.' : 'USD Avail.'}
                     </span>
-                    <span className="text-[#E5A93C] font-bold block">${userBalAtReq.toFixed(2)} USDT</span>
+                    <span className={`font-bold block ${isEtbWithdrawal(wd) ? 'text-emerald-400' : 'text-[#E5A93C]'}`}>
+                      {formatWdAmt(userBalAtReq, wd)}
+                    </span>
                   </div>
 
                   {wd.userEmail && (
@@ -334,68 +395,125 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
                   )}
                 </div>
 
-                {/* FULL UNTRUNCATED DESTINATION WALLET SECTION */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-neutral-300 flex items-center gap-1.5">
-                      <Coins size={14} className="text-[#E5A93C]" />
-                      <span>Destination Crypto Address ({wd.network || 'USDT'})</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30">
-                      {wd.network ? `USDT (${wd.network})` : (wd.bankName || 'USDT (TRC20)')}
-                    </span>
-                  </div>
+                {/* DESTINATION PAYOUT DETAILS (ETB Bank vs ETB Crypto USDT vs USD Crypto) */}
+                {(() => {
+                  const isBankPayout = isEtbWithdrawal(wd) && wd.payoutMethod !== 'CRYPTO';
+                  const copyTarget = isBankPayout
+                    ? (wd.accountNumber || wd.walletAddress || '')
+                    : (wd.walletAddress || wd.accountNumber || '');
 
-                  {/* Complete, fully visible bank account details with 1-tap copy */}
-                  <div className="relative group bg-[#090b10] border border-[#DC2626]/30 hover:border-[#DC2626]/60 transition-colors p-3 rounded-xl">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-mono text-xs text-white font-semibold break-all leading-relaxed select-all">
-                        {wd.accountHolder && <div className="text-[11px] text-amber-300 mb-0.5">Holder: {wd.accountHolder}</div>}
-                        Account: {wd.accountNumber || wd.walletAddress}
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-neutral-300 flex items-center gap-1.5">
+                          {isBankPayout ? (
+                            <Building2 size={14} className="text-emerald-400" />
+                          ) : (
+                            <Coins size={14} className="text-[#E5A93C]" />
+                          )}
+                          <span>
+                            {isBankPayout
+                              ? 'Ethiopian Bank Account Destination'
+                              : `Destination Crypto Address (${wd.network || 'USDT'})`}
+                          </span>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30">
+                          {isBankPayout
+                            ? (wd.bankName || 'Ethiopian Local Bank')
+                            : `USDT (${wd.network || 'TRC20'})`}
+                        </span>
                       </div>
 
-                      <button
-                        onClick={() => handleCopy(wd.walletAddress, `wallet-${wd.id}`)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 shrink-0 transition-all ${
-                          copiedKey === `wallet-${wd.id}`
-                            ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/30 border border-[#E5A93C]/30'
-                            : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border border-neutral-700'
-                        }`}
-                        title="Copy full wallet address"
-                      >
-                        {copiedKey === `wallet-${wd.id}` ? (
-                          <>
-                            <Check size={13} />
-                            <span>Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={13} />
-                            <span>Copy Address</span>
-                          </>
+                      <div className="relative group bg-[#090b10] border border-[#DC2626]/30 hover:border-[#DC2626]/60 transition-colors p-3 rounded-xl space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-mono text-xs text-white font-semibold break-all leading-relaxed select-all">
+                            {isBankPayout ? (
+                              <>
+                                <div className="text-[11px] text-emerald-300 mb-0.5">
+                                  Bank: {wd.bankName || 'Ethiopian Bank'}
+                                </div>
+                                {wd.accountHolder && (
+                                  <div className="text-[11px] text-amber-300 mb-0.5">
+                                    Holder: {wd.accountHolder}
+                                  </div>
+                                )}
+                                Account #: {wd.accountNumber || wd.walletAddress}
+                              </>
+                            ) : (
+                              <>
+                                {wd.accountHolder && wd.accountHolder !== 'Crypto Payout' && (
+                                  <div className="text-[11px] text-amber-300 mb-0.5">Holder: {wd.accountHolder}</div>
+                                )}
+                                Wallet ({wd.network || 'TRC20'}): {wd.walletAddress || wd.accountNumber}
+                              </>
+                            )}
+                          </div>
+
+                          <button
+                            onClick={() => handleCopy(copyTarget, `wallet-${wd.id}`)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 shrink-0 transition-all ${
+                              copiedKey === `wallet-${wd.id}`
+                                ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-[#FDE047] shadow-md shadow-[#DC2626]/30 border border-[#E5A93C]/30'
+                                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 hover:text-white border border-neutral-700'
+                            }`}
+                            title="Copy destination account or wallet"
+                          >
+                            {copiedKey === `wallet-${wd.id}` ? (
+                              <>
+                                <Check size={13} />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={13} />
+                                <span>{isBankPayout ? 'Copy Account' : 'Copy Address'}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {isEtbWithdrawal(wd) && wd.payoutMethod === 'CRYPTO' && wd.usdEquivalentAmount !== undefined && (
+                          <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono flex items-center justify-between text-amber-200">
+                            <span>USDT Payout Conversion (1 USDT = {wd.conversionRateUsed || 125} ETB):</span>
+                            <strong className="text-[#FDE047] text-xs">${wd.usdEquivalentAmount.toFixed(2)} USDT</strong>
+                          </div>
                         )}
-                      </button>
+                      </div>
                     </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Financial Calculation Breakdown (Gross Amount, Fee, Net Payout) */}
-                <div className="grid grid-cols-3 gap-2 bg-black/40 p-3 rounded-xl border border-neutral-850 text-xs">
-                  <div>
-                    <span className="text-[10px] text-neutral-400 block font-medium">Gross Amount</span>
-                    <span className="font-mono font-bold text-white">${wd.amount.toFixed(2)} USDT</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-neutral-400 block font-medium">Platform Fee (5%)</span>
-                    <span className="font-mono font-bold text-red-400">-${(wd.fee ?? wd.amount * 0.05).toFixed(2)} USDT</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-[#FDE047] block font-bold">Net Member Payout</span>
-                    <span className="font-mono font-black text-[#E5A93C] text-sm">
-                      ${(wd.netAmount ?? wd.amount - (wd.fee ?? wd.amount * 0.05)).toFixed(2)} USDT
-                    </span>
-                  </div>
-                </div>
+                {(() => {
+                  const feeAmt = wd.fee ?? Number((wd.amount * 0.05).toFixed(2));
+                  const netAmt = wd.netAmount ?? Number((wd.amount - feeAmt).toFixed(2));
+                  const feePct = wd.amount > 0 ? Math.round((feeAmt / wd.amount) * 100) : 5;
+                  return (
+                    <div className="grid grid-cols-3 gap-2 bg-black/40 p-3 rounded-xl border border-neutral-850 text-xs">
+                      <div>
+                        <span className="text-[10px] text-neutral-400 block font-medium">Gross Amount</span>
+                        <span className="font-mono font-bold text-white">{formatWdAmt(wd.amount, wd)}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-neutral-400 block font-medium">Platform Fee ({feePct}%)</span>
+                        <span className="font-mono font-bold text-red-400">-{formatWdAmt(feeAmt, wd)}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-[#FDE047] block font-bold">
+                          {isEtbWithdrawal(wd) && wd.payoutMethod === 'CRYPTO' ? 'Net (ETB / USDT)' : 'Net Member Payout'}
+                        </span>
+                        <span className={`font-mono font-black text-sm ${isEtbWithdrawal(wd) ? 'text-emerald-400' : 'text-[#E5A93C]'}`}>
+                          {formatWdAmt(netAmt, wd)}
+                        </span>
+                        {isEtbWithdrawal(wd) && wd.payoutMethod === 'CRYPTO' && wd.usdEquivalentAmount !== undefined && (
+                          <span className="block text-[10px] font-mono font-bold text-amber-300">
+                            Send: ${wd.usdEquivalentAmount.toFixed(2)} USDT
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Transaction / Reference / Hash ID if available */}
                 {(wd.txId || wd.txHash) && (
@@ -479,7 +597,11 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-white tracking-wide">CONFIRM WITHDRAWAL PAYOUT</h3>
-                  <p className="text-[11px] text-neutral-400">Verify destination crypto network and address before dispatching USDT funds</p>
+                  <p className="text-[11px] text-neutral-400">
+                    {isEtbWithdrawal(selectedForApproval) && selectedForApproval.payoutMethod !== 'CRYPTO'
+                      ? 'Verify Ethiopian bank account details before dispatching ETB funds'
+                      : 'Verify destination crypto network and address before dispatching USDT funds'}
+                  </p>
                 </div>
               </div>
 
@@ -509,35 +631,46 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
 
               <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
                 <span className="text-neutral-400">Withdrawal Amount (Gross):</span>
-                <span className="font-mono font-bold text-white text-sm">${selectedForApproval.amount.toFixed(2)} USDT</span>
+                <span className="font-mono font-bold text-white text-sm">{formatWdAmt(selectedForApproval.amount, selectedForApproval)}</span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
-                <span className="text-neutral-400">Network / Channel:</span>
+                <span className="text-neutral-400">Channel / Method:</span>
                 <span className="px-2 py-0.5 rounded bg-[#DC2626]/20 text-[#FDE047] font-bold font-mono text-[11px] border border-[#DC2626]/30">
-                  {selectedForApproval.network ? `USDT (${selectedForApproval.network})` : (selectedForApproval.bankName || 'USDT TRC20/BEP20')}
+                  {isEtbWithdrawal(selectedForApproval)
+                    ? selectedForApproval.payoutMethod === 'CRYPTO'
+                      ? `ETB → Crypto USDT (${selectedForApproval.network || 'TRC20'})`
+                      : `Ethiopian Bank (${selectedForApproval.bankName || 'CBE'})`
+                    : (selectedForApproval.network ? `USDT (${selectedForApproval.network})` : (selectedForApproval.bankName || 'USDT TRC20/BEP20'))}
                 </span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
-                <span className="text-neutral-400">Account / Username:</span>
+                <span className="text-neutral-400">Account Holder:</span>
                 <span className="font-bold text-white">
                   {selectedForApproval.accountHolder || selectedForApproval.username}
                 </span>
               </div>
 
               <div className="flex justify-between items-center pb-2 border-b border-neutral-850">
-                <span className="text-neutral-400">Platform Service Fee (5%):</span>
+                <span className="text-neutral-400">Platform Service Fee:</span>
                 <span className="font-mono font-bold text-red-400">
-                  -${(selectedForApproval.fee ?? selectedForApproval.amount * 0.05).toFixed(2)} USDT
+                  -{formatWdAmt(selectedForApproval.fee ?? selectedForApproval.amount * 0.05, selectedForApproval)}
                 </span>
               </div>
 
               <div className="flex justify-between items-center pt-1 bg-[#DC2626]/10 p-2.5 rounded-xl border border-[#DC2626]/30">
                 <span className="font-bold text-[#FDE047]">NET MEMBER PAYOUT:</span>
-                <span className="font-mono font-black text-[#E5A93C] text-base">
-                  ${(selectedForApproval.netAmount ?? selectedForApproval.amount - (selectedForApproval.fee ?? selectedForApproval.amount * 0.05)).toFixed(2)} USDT
-                </span>
+                <div className="text-right">
+                  <span className="font-mono font-black text-[#E5A93C] text-base block">
+                    {formatWdAmt(selectedForApproval.netAmount ?? selectedForApproval.amount - (selectedForApproval.fee ?? selectedForApproval.amount * 0.05), selectedForApproval)}
+                  </span>
+                  {isEtbWithdrawal(selectedForApproval) && selectedForApproval.payoutMethod === 'CRYPTO' && selectedForApproval.usdEquivalentAmount !== undefined && (
+                    <span className="font-mono text-xs text-emerald-300 font-bold">
+                      Dispatch: ${selectedForApproval.usdEquivalentAmount.toFixed(2)} USDT (@ {selectedForApproval.conversionRateUsed || 125} ETB/USDT)
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -545,10 +678,18 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-white flex items-center gap-1.5">
-                  <Coins size={14} className="text-[#E5A93C]" /> Destination Crypto Wallet Address:
+                  {isEtbWithdrawal(selectedForApproval) && selectedForApproval.payoutMethod !== 'CRYPTO' ? (
+                    <>
+                      <Building2 size={14} className="text-emerald-400" /> Destination Bank Account Number:
+                    </>
+                  ) : (
+                    <>
+                      <Coins size={14} className="text-[#E5A93C]" /> Destination Crypto Wallet Address:
+                    </>
+                  )}
                 </span>
                 <button
-                  onClick={() => handleCopy(selectedForApproval.accountNumber || selectedForApproval.walletAddress, 'modal-wallet')}
+                  onClick={() => handleCopy(selectedForApproval.accountNumber || selectedForApproval.walletAddress || '', 'modal-wallet')}
                   className="text-xs text-neutral-400 hover:text-white flex items-center gap-1"
                 >
                   {copiedKey === 'modal-wallet' ? (
@@ -563,7 +704,9 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
               </div>
 
               <div className="p-3.5 rounded-xl bg-black border-2 border-[#DC2626]/60 text-white font-mono text-sm break-all select-all font-semibold leading-relaxed">
-                {selectedForApproval.accountNumber || selectedForApproval.walletAddress}
+                {selectedForApproval.payoutMethod === 'CRYPTO'
+                  ? (selectedForApproval.walletAddress || selectedForApproval.accountNumber)
+                  : (selectedForApproval.accountNumber || selectedForApproval.walletAddress)}
               </div>
             </div>
 
@@ -572,7 +715,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
               <label className="text-neutral-400 block font-semibold">Admin Verification Note (Optional):</label>
               <input
                 type="text"
-                placeholder="e.g. Verified transfer via CBE mobile banking / Ref #12345"
+                placeholder="e.g. Verified transfer via CBE mobile banking / blockchain TXID"
                 value={approvalNotes}
                 onChange={(e) => setApprovalNotes(e.target.value)}
                 className="w-full px-3 py-2 bg-black border border-neutral-800 rounded-xl text-white text-xs placeholder-neutral-500 focus:outline-none focus:border-[#E5A93C]"
@@ -583,7 +726,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
             <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-300 flex items-start gap-2">
               <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-400" />
               <span>
-                By confirming, the frozen balance of <strong>${selectedForApproval.amount.toFixed(2)} USDT</strong> will be finalized and marked as completed in the member ledger.
+                By confirming, the frozen balance of <strong>{formatWdAmt(selectedForApproval.amount, selectedForApproval)}</strong> will be finalized and marked as completed in the member&apos;s {isEtbWithdrawal(selectedForApproval) ? 'ETB' : 'USD'} ledger.
               </span>
             </div>
 
@@ -625,7 +768,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-white tracking-wide">REJECT WITHDRAWAL REQUEST</h3>
-                  <p className="text-[11px] text-neutral-400">Funds will be immediately refunded to member's Available Balance</p>
+                  <p className="text-[11px] text-neutral-400">Funds will be immediately refunded to member&apos;s {isEtbWithdrawal(selectedForRejection) ? 'ETB' : 'USD'} Available Balance</p>
                 </div>
               </div>
 
@@ -650,7 +793,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
               <div className="flex justify-between">
                 <span className="text-neutral-400">Amount to Refund:</span>
                 <span className="font-mono font-black text-emerald-400 text-sm">
-                  +${selectedForRejection.amount.toFixed(2)} USDT
+                  +{formatWdAmt(selectedForRejection.amount, selectedForRejection)}
                 </span>
               </div>
             </div>
