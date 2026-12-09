@@ -72,10 +72,12 @@ export interface User {
   usdTotalEarnedIncome?: number;
   usdTotalVipProfit?: number;
   usdTotalTeamCommission?: number;
+  usdTotalTaskCommission?: number;
   usdTotalDeposit?: number;
   usdTotalWithdrawal?: number;
   todayUsdProfit?: number;
   todayUsdTeamCommission?: number;
+  todayUsdTaskCommission?: number;
   lastProfitClaimDate_USD?: string;
 
   // Strict System B - Ethiopian Birr (ETB) Wallet, VIP & Accumulators
@@ -91,9 +93,14 @@ export interface User {
   etbTotalEarnedIncome?: number;
   etbTotalVipProfit?: number;
   etbTotalTeamCommission?: number;
+  etbTotalTaskCommission?: number;
   todayEtbProfit?: number;
   todayEtbTeamCommission?: number;
+  todayEtbTaskCommission?: number;
   lastProfitClaimDate_ETB?: string;
+
+  totalTaskCommission?: number;
+  todayTaskCommission?: number;
 
   totalDeposit?: number;
   totalWithdrawal?: number;
@@ -182,7 +189,7 @@ export interface IncomeRecord {
   id: string;
   userId: string;
   ticketName: string;
-  categoryType: 'ticket' | 'vip_profit' | 'team_commission' | 'concert' | 'financial' | 'task_reward';
+  categoryType: 'ticket' | 'vip_profit' | 'team_commission' | 'task_commission' | 'concert' | 'financial' | 'task_reward';
   previousBalance: number;
   incomeAmount: number;
   currency?: 'ETB' | 'USD';
@@ -193,6 +200,8 @@ export interface IncomeRecord {
   status: 'credited' | 'pending' | 'paused';
   transactionId: string;
   commissionTier?: 1 | 2 | 3;
+  taskLevel?: 'A' | 'B' | 'C';
+  sourceTaskKey?: string;
   sourceMemberName?: string;
   sourceMemberId?: string;
   notes?: string;
@@ -206,13 +215,14 @@ export type TransactionType =
   | 'vip_profit'
   | 'referral_commission'
   | 'team_commission'
+  | 'task_commission'
   | 'task_reward';
 
 export interface Transaction {
   id: string;
   userId: string;
   type: TransactionType;
-  category?: 'vip_profit' | 'team_commission' | 'deposit' | 'withdrawal' | 'ticket_purchase' | 'task_reward' | 'admin_credit' | 'admin_debit';
+  category?: 'vip_profit' | 'team_commission' | 'task_commission' | 'deposit' | 'withdrawal' | 'ticket_purchase' | 'task_reward' | 'admin_credit' | 'admin_debit';
   amount: number;
   currency?: 'ETB' | 'USD';
   fee?: number;
@@ -222,6 +232,8 @@ export interface Transaction {
   vipLevel?: number;
   appliedRate?: number;
   commissionTier?: 1 | 2 | 3;
+  taskLevel?: 'A' | 'B' | 'C';
+  sourceTaskKey?: string;
   sourceMemberName?: string;
   network?: string;
   txHash?: string;
@@ -231,6 +243,31 @@ export interface Transaction {
   actionType?: string;
   previousBalance?: number;
   newBalance?: number;
+  createdAt: string;
+}
+
+export interface TaskCommissionRecord {
+  id: string;
+  taskKey: string;
+  idempotencyKey: string;
+  taskType: 'grab_daily_usd' | 'grab_daily_etb' | 'eligible_task';
+  taskTitle: string;
+  sourceUserId: string;
+  sourceUsername: string;
+  uplineUserId: string;
+  uplineUsername: string;
+  level: 'A' | 'B' | 'C';
+  tier: 1 | 2 | 3;
+  rate: 0.16 | 0.08 | 0.04;
+  taskProfitAmount: number;
+  commissionAmount: number;
+  currency: CurrencyCode;
+  previousBalance: number;
+  newBalance: number;
+  transactionId: string;
+  incomeRecordId: string;
+  status: 'credited';
+  utcDate: string;
   createdAt: string;
 }
 
@@ -285,6 +322,7 @@ export interface AdminMemberDetail {
   user: User;
   transactions: Transaction[];
   incomeRecords: IncomeRecord[];
+  taskCommissions?: TaskCommissionRecord[];
   purchases: TicketPurchase[];
   referrals: ReferralMember[];
   withdrawals: WithdrawalRequest[];

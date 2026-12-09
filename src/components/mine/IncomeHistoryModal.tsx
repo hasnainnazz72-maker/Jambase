@@ -15,7 +15,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
   records = [],
   user
 }) => {
-  const [filter, setFilter] = useState<'all' | 'vip_profit' | 'team_commission'>('all');
+  const [filter, setFilter] = useState<'all' | 'vip_profit' | 'task_commission' | 'team_commission'>('all');
   const [currencyFilter, setCurrencyFilter] = useState<CurrencyCode>(
     user?.activeCurrency === 'ETB' ? 'ETB' : 'USD'
   );
@@ -30,7 +30,8 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
   const filtered = safeRecords.filter(r => {
     if (filter === 'all') return true;
     if (filter === 'vip_profit') return r.categoryType === 'vip_profit' || r.categoryType === 'ticket';
-    if (filter === 'team_commission') return r.categoryType === 'team_commission';
+    if (filter === 'task_commission') return r.categoryType === 'task_commission';
+    if (filter === 'team_commission') return r.categoryType === 'team_commission' || r.categoryType === 'task_commission';
     return true;
   });
 
@@ -38,8 +39,12 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
     .filter(r => r.categoryType === 'vip_profit' || r.categoryType === 'ticket')
     .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
 
+  const taskCommissionTotal = safeRecords
+    .filter(r => r.categoryType === 'task_commission')
+    .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
+
   const teamCommissionTotal = safeRecords
-    .filter(r => r.categoryType === 'team_commission')
+    .filter(r => r.categoryType === 'team_commission' || r.categoryType === 'task_commission')
     .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
 
   const displayTotalAssets = isEtb ? (user?.etbTotalAssets ?? (user?.etbBalance || 0)) : (user?.usdTotalAssets ?? user?.totalAssets ?? 0);
@@ -49,6 +54,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
     ? (user?.etbTotalEarnedIncome ?? vipProfitTotal + teamCommissionTotal)
     : (user?.usdTotalEarnedIncome ?? user?.totalEarnedIncome ?? vipProfitTotal + teamCommissionTotal);
   const displayTotalVipProfit = isEtb ? (user?.etbTotalVipProfit ?? vipProfitTotal) : (user?.usdTotalVipProfit ?? user?.totalVipProfit ?? vipProfitTotal);
+  const displayTotalTaskComm = isEtb ? (user?.etbTotalTaskCommission ?? taskCommissionTotal) : (user?.usdTotalTaskCommission ?? user?.totalTaskCommission ?? taskCommissionTotal);
   const displayTotalTeamComm = isEtb ? (user?.etbTotalTeamCommission ?? teamCommissionTotal) : (user?.usdTotalTeamCommission ?? user?.totalTeamCommission ?? teamCommissionTotal);
   const displayVip = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
 
@@ -145,9 +151,9 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
                 </span>
               </div>
               <div className="p-2.5 rounded-xl bg-black/40 border border-neutral-800">
-                <span className="text-[10px] text-neutral-400 block">VIP + Team Split:</span>
+                <span className="text-[10px] text-neutral-400 block">VIP / Task Comm:</span>
                 <span className="font-bold text-neutral-200 text-[10px] block">
-                  {fmt(displayTotalVipProfit)} / {fmt(displayTotalTeamComm)}
+                  {fmt(displayTotalVipProfit)} / {fmt(displayTotalTaskComm || displayTotalTeamComm)}
                 </span>
               </div>
             </div>
@@ -158,6 +164,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
             {[
               { id: 'all', label: 'All Ledgers' },
               { id: 'vip_profit', label: 'VIP Profit Yields' },
+              { id: 'task_commission', label: 'Task Commissions' },
               { id: 'team_commission', label: 'Team Commissions' }
             ].map(f => (
               <button
@@ -183,7 +190,9 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
           ) : (
             <div className="space-y-3">
               {filtered.map((record) => {
-                const isCommission = record.categoryType === 'team_commission';
+                const isTaskComm = record.categoryType === 'task_commission';
+                const isCommission = isTaskComm || record.categoryType === 'team_commission';
+                const levelLetter = record.taskLevel || (record.commissionTier === 2 ? 'B' : record.commissionTier === 3 ? 'C' : 'A');
                 return (
                   <div
                     key={record.id}
@@ -202,11 +211,15 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
                                 : 'bg-[#DC2626]/20 text-[#FDE047] border border-[#DC2626]/30'
                             }`}
                           >
-                            {isCommission ? `Tier ${record.commissionTier || 1} Rebate` : `${currencyFilter} VIP ${record.vipLevel}`}
+                            {isTaskComm
+                              ? `Level ${levelLetter} Task Comm`
+                              : isCommission
+                              ? `Tier ${record.commissionTier || 1} Rebate`
+                              : `${currencyFilter} VIP ${record.vipLevel}`}
                           </span>
                         </div>
                         <span className="text-[10px] text-neutral-400 mt-0.5 block">
-                          Rate: {(record.dailyRate * 100).toFixed(1)}% {isCommission ? 'Rebate Dividend' : 'Daily Compound Rate'}
+                          Rate: {(record.dailyRate * 100).toFixed(1)}% {isTaskComm ? 'Task Commission' : isCommission ? 'Rebate Dividend' : 'Daily Compound Rate'}
                         </span>
                       </div>
                       <span className={`text-base font-extrabold ${isEtb ? 'text-emerald-300' : isCommission ? 'text-amber-400' : 'text-[#E5A93C]'}`}>

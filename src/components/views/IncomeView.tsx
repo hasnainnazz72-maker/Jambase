@@ -87,8 +87,12 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
 
   const todayVipProfit = isEtb ? (activeUser?.todayEtbProfit ?? 0) : (activeUser?.todayUsdProfit ?? activeUser?.todayVipProfit ?? 0);
   const totalVipProfit = isEtb ? (activeUser?.etbTotalVipProfit ?? 0) : (activeUser?.usdTotalVipProfit ?? activeUser?.totalVipProfit ?? 0);
-  const todayTeamComm = isEtb ? (activeUser?.todayEtbTeamCommission ?? 0) : (activeUser?.todayUsdTeamCommission ?? activeUser?.todayTeamCommission ?? 0);
-  const totalTeamComm = isEtb ? (activeUser?.etbTotalTeamCommission ?? 0) : (activeUser?.usdTotalTeamCommission ?? activeUser?.totalTeamCommission ?? 0);
+  const todayTeamComm = isEtb
+    ? (activeUser?.todayEtbTaskCommission ?? activeUser?.todayEtbTeamCommission ?? 0)
+    : (activeUser?.todayUsdTaskCommission ?? activeUser?.todayUsdTeamCommission ?? activeUser?.todayTeamCommission ?? 0);
+  const totalTeamComm = isEtb
+    ? (activeUser?.etbTotalTaskCommission ?? activeUser?.etbTotalTeamCommission ?? 0)
+    : (activeUser?.usdTotalTaskCommission ?? activeUser?.usdTotalTeamCommission ?? activeUser?.totalTeamCommission ?? 0);
   const totalEarnedIncome = isEtb ? (activeUser?.etbTotalEarnedIncome ?? summary?.totalIncome ?? 0) : (activeUser?.usdTotalEarnedIncome ?? activeUser?.totalEarnedIncome ?? summary?.totalIncome ?? 0);
 
   const availablePercent = totalAssets > 0 ? Math.round((availableBalance / totalAssets) * 100) : 100;

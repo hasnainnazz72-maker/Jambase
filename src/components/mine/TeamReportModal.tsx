@@ -120,21 +120,26 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800">
-              <span className="text-[11px] text-neutral-400 font-medium block">Commission Earned</span>
+              <span className="text-[11px] text-neutral-400 font-medium block">Task Commission Earned</span>
               <div className="mt-1 space-y-0.5 text-xs font-extrabold">
-                <div className="text-[#E5A93C]">${(user?.usdTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</div>
-                <div className="text-emerald-300">{(user?.etbTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</div>
+                <div className="text-[#E5A93C]">${(user?.usdTotalTaskCommission ?? user?.usdTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</div>
+                <div className="text-emerald-300">{(user?.etbTotalTaskCommission ?? user?.etbTotalTeamCommission ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</div>
               </div>
+              {teamData?.taskCommissionSummary && (
+                <span className="text-[9px] text-neutral-400 mt-1 block">
+                  A: ${teamData.taskCommissionSummary.USD.levelA.toFixed(2)} • B: ${teamData.taskCommissionSummary.USD.levelB.toFixed(2)} • C: ${teamData.taskCommissionSummary.USD.levelC.toFixed(2)}
+                </span>
+              )}
             </div>
 
             <div className="p-3.5 rounded-2xl bg-[#14161f] border border-neutral-800">
-              <span className="text-[11px] text-neutral-400 font-medium block">Multi-Tier Rebates</span>
+              <span className="text-[11px] text-neutral-400 font-medium block">Task Commission Rates</span>
               <div className="mt-1 flex items-baseline gap-1">
                 <span className="text-sm font-extrabold text-[#E5A93C]">16%</span>
                 <span className="text-[10px] text-neutral-500">/ 8% / 4%</span>
               </div>
               <span className="text-[10px] text-neutral-400 mt-1 block">
-                Credited in source member's currency
+                Auto-credited on completed tasks (A/B/C)
               </span>
             </div>
           </div>

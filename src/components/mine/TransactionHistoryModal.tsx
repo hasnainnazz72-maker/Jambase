@@ -15,7 +15,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
   transactions = [],
   initialCurrencyFilter = 'ALL'
 }) => {
-  const [filter, setFilter] = useState<'all' | 'deposit' | 'withdrawal' | 'ticket_purchase' | 'vip_profit' | 'team_commission' | 'task_reward'>('all');
+  const [filter, setFilter] = useState<'all' | 'deposit' | 'withdrawal' | 'vip_profit' | 'task_commission' | 'team_commission' | 'task_reward'>('all');
   const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>(initialCurrencyFilter);
 
   if (!isOpen) return null;
@@ -26,6 +26,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
     if (currencyFilter !== 'ALL' && txCur !== currencyFilter) return false;
     if (filter === 'all') return true;
     if (filter === 'vip_profit') return t.type === 'vip_profit' || t.category === 'vip_profit' || t.type === 'daily_income';
+    if (filter === 'task_commission') return t.type === 'task_commission' || t.category === 'task_commission';
     if (filter === 'team_commission') return t.type === 'team_commission' || t.category === 'team_commission' || t.type === 'referral_commission';
     return t.type === filter || t.category === filter;
   });
@@ -81,6 +82,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
             {[
               { id: 'all', label: 'All' },
               { id: 'vip_profit', label: 'VIP Profit' },
+              { id: 'task_commission', label: 'Task Commission' },
               { id: 'team_commission', label: 'Team Commission' },
               { id: 'deposit', label: 'Deposits' },
               { id: 'withdrawal', label: 'Withdrawals' },
@@ -107,7 +109,8 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
           ) : (
             <div className="space-y-2.5">
               {filtered.map((tx) => {
-                const isCommission = tx.type === 'team_commission' || tx.category === 'team_commission' || tx.type === 'referral_commission';
+                const isTaskCommission = tx.type === 'task_commission' || tx.category === 'task_commission';
+                const isCommission = isTaskCommission || tx.type === 'team_commission' || tx.category === 'team_commission' || tx.type === 'referral_commission';
                 const isVipProfit = tx.type === 'vip_profit' || tx.category === 'vip_profit' || tx.type === 'daily_income';
                 const isPositive = tx.type === 'deposit' || isVipProfit || tx.type === 'task_reward' || isCommission;
                 const isEtb = (tx.currency || 'USD').toUpperCase() === 'ETB';

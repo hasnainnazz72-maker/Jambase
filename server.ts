@@ -27,7 +27,8 @@ import {
   ReferralMember,
   AuditLogEntry,
   PlatformCurrencyConfig,
-  CurrencyCode
+  CurrencyCode,
+  TaskCommissionRecord
 } from './src/types';
 import {
   createPreDeploymentSnapshot,
@@ -73,6 +74,7 @@ let users = db.users;
 let referrals = db.referrals;
 let purchases = db.purchases;
 let incomeRecords = db.incomeRecords;
+let taskCommissions: TaskCommissionRecord[] = Array.isArray(db.taskCommissions) ? db.taskCommissions : [];
 let transactions = db.transactions;
 let withdrawals = db.withdrawals;
 let deposits = db.deposits;
@@ -96,6 +98,7 @@ function syncMemoryPointers() {
   referrals = db.referrals;
   purchases = db.purchases;
   incomeRecords = db.incomeRecords;
+  taskCommissions = Array.isArray(db.taskCommissions) ? db.taskCommissions : [];
   transactions = db.transactions;
   withdrawals = db.withdrawals;
   deposits = db.deposits;
@@ -119,6 +122,7 @@ function persistDb(reason?: string, triggerBackup: boolean = false) {
   db.referrals = referrals;
   db.purchases = purchases;
   db.incomeRecords = incomeRecords;
+  db.taskCommissions = taskCommissions;
   db.transactions = transactions;
   db.withdrawals = withdrawals;
   db.deposits = deposits;
@@ -213,9 +217,353 @@ export const PLATFORM_WALLETS = {
 // Set of processed date-strings for idempotent income scheduler
 let processedIncomeDays = new Set<string>();
 
+const TASK_COMMISSION_TIERS: Array<{ tier: 1 | 2 | 3; level: 'A' | 'B' | 'C'; rate: 0.16 | 0.08 | 0.04 }> = [
+  { tier: 1, level: 'A', rate: 0.16 },
+  { tier: 2, level: 'B', rate: 0.08 },
+  { tier: 3, level: 'C', rate: 0.04 }
+];
+
 /**
- * Helper to credit and record Team Commission into completely separate ledger entries
- * Strictly additive, unique collision-free transaction ID, never overwriting existing balances or history!
+ * Resolves a member's direct (Level A / Tier 1) upline user ID safely without mutating existing records:
+ * 1. Explicit `inviterId` pointing to an existing user
+ * 2. Matching `referredBy` code against registered users' `referralCode`
+ * 3. Direct level-1 referral record in `referrals`
+ */
+function resolveDirectUplineId(memberId: string): string | null {
+  const member = users[memberId];
+  if (!member) return null;
+
+  if (member.inviterId && member.inviterId !== memberId && users[member.inviterId]) {
+    return member.inviterId;
+  }
+
+  if (member.referredBy && member.referredBy.trim()) {
+    const cleanRef = member.referredBy.trim().toUpperCase();
+    const inviterByCode = Object.values(users).find(
+      u => u.id !== memberId && u.referralCode && u.referralCode.trim().toUpperCase() === cleanRef
+    );
+    if (inviterByCode) {
+      return inviterByCode.id;
+    }
+  }
+
+  const directRefRecord = referrals.find(
+    r =>
+      r.level === 1 &&
+      r.username.toLowerCase() === member.username.toLowerCase() &&
+      Boolean((r.uplineId && users[r.uplineId]) || (r.userId && users[r.userId]))
+  );
+  if (directRefRecord) {
+    const candidateId = directRefRecord.uplineId || directRefRecord.userId || null;
+    if (candidateId && candidateId !== memberId && users[candidateId]) {
+      return candidateId;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Checks whether an upline member account is eligible to receive Task Commissions.
+ * Suspended or frozen accounts and self-referrals are excluded.
+ */
+function isUplineEligibleForTaskCommission(uplineUser: User | undefined, sourceUserId: string): boolean {
+  if (!uplineUser) return false;
+  if (uplineUser.id === sourceUserId) return false;
+  if (uplineUser.status === 'suspended' || uplineUser.status === 'frozen') return false;
+  return true;
+}
+
+/**
+ * Resolves up to 3 cycle-free upline levels (A: 16%, B: 8%, C: 4%) for a given member.
+ */
+function resolveThreeLevelUplines(sourceUserId: string): Array<{
+  tier: 1 | 2 | 3;
+  level: 'A' | 'B' | 'C';
+  rate: 0.16 | 0.08 | 0.04;
+  uplineId: string;
+}> {
+  const result: Array<{ tier: 1 | 2 | 3; level: 'A' | 'B' | 'C'; rate: 0.16 | 0.08 | 0.04; uplineId: string }> = [];
+  const visited = new Set<string>([sourceUserId]);
+  let currentMemberId = sourceUserId;
+
+  for (const cfg of TASK_COMMISSION_TIERS) {
+    const uplineId = resolveDirectUplineId(currentMemberId);
+    if (!uplineId || visited.has(uplineId) || !users[uplineId]) {
+      break;
+    }
+    visited.add(uplineId);
+    result.push({
+      tier: cfg.tier,
+      level: cfg.level,
+      rate: cfg.rate,
+      uplineId
+    });
+    currentMemberId = uplineId;
+  }
+
+  return result;
+}
+
+/**
+ * Credits a single idempotent Task Commission entry to an eligible upline user
+ * inside the exact matching currency wallet ('USD' or 'ETB') and dedicated Task Commission ledger.
+ */
+function creditTaskCommissionForLevel(params: {
+  uplineUserId: string;
+  sourceUser: User;
+  taskKey: string;
+  taskType: 'grab_daily_usd' | 'grab_daily_etb' | 'eligible_task';
+  taskTitle: string;
+  level: 'A' | 'B' | 'C';
+  tier: 1 | 2 | 3;
+  rate: 0.16 | 0.08 | 0.04;
+  taskProfitAmount: number;
+  currency: CurrencyCode;
+}): TaskCommissionRecord | null {
+  const {
+    uplineUserId,
+    sourceUser,
+    taskKey,
+    taskType,
+    taskTitle,
+    level,
+    tier,
+    rate,
+    taskProfitAmount,
+    currency
+  } = params;
+
+  const uplineUser = users[uplineUserId];
+  if (!isUplineEligibleForTaskCommission(uplineUser, sourceUser.id)) {
+    return null;
+  }
+
+  const idempotencyKey = `${taskKey}:L${level}`;
+
+  // Strict duplicate-payment prevention across Task Commission ledger, Income records, and Transactions
+  const alreadyPaid =
+    taskCommissions.some(tc => tc.idempotencyKey === idempotencyKey) ||
+    incomeRecords.some(r => r.sourceTaskKey === idempotencyKey) ||
+    transactions.some(t => t.sourceTaskKey === idempotencyKey);
+  if (alreadyPaid) {
+    return null;
+  }
+
+  const commissionAmount = Number((taskProfitAmount * rate).toFixed(2));
+  if (!Number.isFinite(commissionAmount) || commissionAmount <= 0) {
+    return null;
+  }
+
+  const isUsd = currency === 'USD';
+  const unitLabel = isUsd ? 'USDT' : 'ETB';
+  const prevBalance = isUsd ? (uplineUser.usdBalance || 0) : (uplineUser.etbBalance || 0);
+
+  if (isUsd) {
+    uplineUser.usdBalance = Number(((uplineUser.usdBalance || 0) + commissionAmount).toFixed(2));
+    uplineUser.usdTotalTaskCommission = Number(((uplineUser.usdTotalTaskCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.todayUsdTaskCommission = Number(((uplineUser.todayUsdTaskCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.usdTotalTeamCommission = Number(((uplineUser.usdTotalTeamCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.todayUsdTeamCommission = Number(((uplineUser.todayUsdTeamCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.usdTotalEarnedIncome = Number(((uplineUser.usdTotalEarnedIncome || 0) + commissionAmount).toFixed(2));
+    uplineUser.usdTotalAssets = Number((uplineUser.usdBalance + (uplineUser.usdFrozenBalance || 0)).toFixed(2));
+  } else {
+    uplineUser.etbBalance = Number(((uplineUser.etbBalance || 0) + commissionAmount).toFixed(2));
+    uplineUser.etbTotalTaskCommission = Number(((uplineUser.etbTotalTaskCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.todayEtbTaskCommission = Number(((uplineUser.todayEtbTaskCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.etbTotalTeamCommission = Number(((uplineUser.etbTotalTeamCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.todayEtbTeamCommission = Number(((uplineUser.todayEtbTeamCommission || 0) + commissionAmount).toFixed(2));
+    uplineUser.etbTotalEarnedIncome = Number(((uplineUser.etbTotalEarnedIncome || 0) + commissionAmount).toFixed(2));
+    uplineUser.etbTotalAssets = Number((uplineUser.etbBalance + (uplineUser.etbFrozenBalance || 0)).toFixed(2));
+  }
+
+  const newWorkingBalance = isUsd ? uplineUser.usdBalance! : uplineUser.etbBalance!;
+  const activeVip = isUsd ? (uplineUser.vipLevel || 1) : (uplineUser.etbVipLevel || 1);
+  const nowIso = new Date().toISOString();
+  const utcDate = nowIso.slice(0, 10);
+  const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+
+  const tcId = `TC-${currency}-${Date.now()}-${randomSuffix}`;
+  const txId = `TXN-TASKCOMM-${currency}-${Date.now()}-${randomSuffix}`;
+  const incId = `INC-TASKCOMM-${currency}-${Date.now()}-${randomSuffix}`;
+  const ratePct = Math.round(rate * 100);
+  const levelLabel = `Level ${level} (${ratePct}%)`;
+  const formattedAmt = isUsd ? `$${commissionAmount.toFixed(2)} USDT` : `${commissionAmount.toLocaleString()} ETB`;
+  const formattedTaskProfit = isUsd ? `$${taskProfitAmount.toFixed(2)} USDT` : `${taskProfitAmount.toLocaleString()} ETB`;
+
+  // 1. Dedicated Task Commission Ledger Entry
+  const tcRecord: TaskCommissionRecord = {
+    id: tcId,
+    taskKey,
+    idempotencyKey,
+    taskType,
+    taskTitle,
+    sourceUserId: sourceUser.id,
+    sourceUsername: sourceUser.username,
+    uplineUserId: uplineUser.id,
+    uplineUsername: uplineUser.username,
+    level,
+    tier,
+    rate,
+    taskProfitAmount,
+    commissionAmount,
+    currency,
+    previousBalance: prevBalance,
+    newBalance: newWorkingBalance,
+    transactionId: txId,
+    incomeRecordId: incId,
+    status: 'credited',
+    utcDate,
+    createdAt: nowIso
+  };
+  taskCommissions.unshift(tcRecord);
+
+  // 2. Income History Record (Category: task_commission)
+  incomeRecords.unshift({
+    id: incId,
+    userId: uplineUser.id,
+    ticketName: `Task Commission ${levelLabel}: ${sourceUser.username}`,
+    categoryType: 'task_commission',
+    previousBalance: prevBalance,
+    incomeAmount: commissionAmount,
+    currency,
+    vipLevel: activeVip,
+    dailyRate: rate,
+    newBalance: newWorkingBalance,
+    timestamp: nowIso,
+    status: 'credited',
+    transactionId: txId,
+    commissionTier: tier,
+    taskLevel: level,
+    sourceTaskKey: idempotencyKey,
+    sourceMemberName: sourceUser.username,
+    sourceMemberId: sourceUser.id,
+    notes: `${levelLabel} Task Commission (+${formattedAmt}) credited automatically from ${sourceUser.username}'s completed task "${taskTitle}" (Task Yield: ${formattedTaskProfit}).`
+  });
+
+  // 3. Dedicated Transaction Ledger Record (Type: task_commission)
+  transactions.unshift({
+    id: txId,
+    userId: uplineUser.id,
+    type: 'task_commission',
+    category: 'task_commission',
+    amount: commissionAmount,
+    currency,
+    previousBalance: prevBalance,
+    newBalance: newWorkingBalance,
+    status: 'completed',
+    title: `Task Commission • Level ${level} (${ratePct}% ${unitLabel})`,
+    description: `+${formattedAmt} Task Commission from ${sourceUser.username} (${taskTitle}, ${ratePct}% of ${formattedTaskProfit})`,
+    commissionTier: tier,
+    taskLevel: level,
+    sourceTaskKey: idempotencyKey,
+    appliedRate: rate,
+    sourceMemberName: sourceUser.username,
+    createdAt: nowIso
+  });
+
+  recalculateUserState(uplineUser.id);
+  return tcRecord;
+}
+
+/**
+ * Strictly Task-Based 3-Level Commission Distribution Engine:
+ * - Level A (Direct Inviter / Tier 1): 16% (0.16)
+ * - Level B (Tier 2 Inviter): 8% (0.08)
+ * - Level C (Tier 3 Inviter): 4% (0.04)
+ * Rules:
+ * 1. Triggered strictly upon completion of an eligible member task (NEVER deposits or deposit bonuses).
+ * 2. Distributed automatically to eligible uplines across all 3 levels.
+ * 3. Strictly currency-isolated (USD tasks credit USD; ETB tasks credit ETB).
+ * 4. Strictly idempotent per (taskKey, level) to prevent duplicate payments.
+ */
+function distributeTaskCommissions(params: {
+  sourceUserId: string;
+  taskKey: string;
+  taskType: 'grab_daily_usd' | 'grab_daily_etb' | 'eligible_task';
+  taskTitle: string;
+  taskProfitAmount: number;
+  currency: CurrencyCode;
+}): {
+  distributedCount: number;
+  totalDistributedAmount: number;
+  records: TaskCommissionRecord[];
+} {
+  const { sourceUserId, taskKey, taskType, taskTitle, taskProfitAmount, currency } = params;
+  if (!taskProfitAmount || taskProfitAmount <= 0) {
+    return { distributedCount: 0, totalDistributedAmount: 0, records: [] };
+  }
+
+  const sourceUser = users[sourceUserId];
+  if (!sourceUser || sourceUser.status === 'suspended' || sourceUser.status === 'frozen') {
+    return { distributedCount: 0, totalDistributedAmount: 0, records: [] };
+  }
+
+  const uplines = resolveThreeLevelUplines(sourceUserId);
+  const creditedRecords: TaskCommissionRecord[] = [];
+
+  for (const up of uplines) {
+    const rec = creditTaskCommissionForLevel({
+      uplineUserId: up.uplineId,
+      sourceUser,
+      taskKey,
+      taskType,
+      taskTitle,
+      level: up.level,
+      tier: up.tier,
+      rate: up.rate,
+      taskProfitAmount,
+      currency
+    });
+    if (rec) {
+      creditedRecords.push(rec);
+    }
+  }
+
+  const totalDistributedAmount = Number(
+    creditedRecords.reduce((sum, r) => sum + r.commissionAmount, 0).toFixed(2)
+  );
+
+  if (creditedRecords.length > 0) {
+    const unitLabel = currency === 'ETB' ? 'ETB' : 'USDT';
+    persistDb(
+      `Task Commission Distributed (${creditedRecords.length} levels, +${totalDistributedAmount.toFixed(2)} ${unitLabel}) from ${sourceUser.username}`
+    );
+
+    broadcastAdminActivity({
+      type: 'TASK_COMMISSION_DISTRIBUTED',
+      title: `Task Commission Credited (${currency})`,
+      description: `Automatic 16%/8%/4% Task Commission (${totalDistributedAmount.toLocaleString()} ${unitLabel} across ${creditedRecords.length} level(s)) credited from ${sourceUser.username}'s task: ${taskTitle}`,
+      performedBy: `system:task_commission`,
+      targetType: 'transaction',
+      targetId: taskKey,
+      data: {
+        taskKey,
+        sourceUserId,
+        sourceUsername: sourceUser.username,
+        currency,
+        taskProfitAmount,
+        totalDistributedAmount,
+        payouts: creditedRecords.map(r => ({
+          level: r.level,
+          rate: r.rate,
+          uplineUserId: r.uplineUserId,
+          uplineUsername: r.uplineUsername,
+          commissionAmount: r.commissionAmount
+        }))
+      }
+    });
+  }
+
+  return {
+    distributedCount: creditedRecords.length,
+    totalDistributedAmount,
+    records: creditedRecords
+  };
+}
+
+/**
+ * Admin Manual Simulation / Adjustment Helper (strictly admin-invoked, separate from automatic Task Commission).
  */
 function creditTeamCommission(
   userId: string,
@@ -229,7 +577,6 @@ function creditTeamCommission(
   const user = users[userId];
   if (!user) return null;
 
-  // Multi-tier commission rates: Tier 1 = 16% (0.16), Tier 2 = 8% (0.08), Tier 3 = 4% (0.04)
   const rateMap: Record<number, number> = { 1: 0.16, 2: 0.08, 3: 0.04 };
   const commissionRate = rateMap[tierLevel] || 0.16;
   const commissionAmount = Number((baseYieldAmount * commissionRate).toFixed(2));
@@ -242,7 +589,6 @@ function creditTeamCommission(
   const isUsd = currency === 'USD';
   const prevBalance = isUsd ? (user.usdBalance || 0) : (user.etbBalance || 0);
 
-  // Strictly Additive Balance & Cumulative Commission Updates in respective currency wallet ONLY
   if (isUsd) {
     user.usdBalance = Number(((user.usdBalance || 0) + commissionAmount).toFixed(2));
     user.usdTotalTeamCommission = Number(((user.usdTotalTeamCommission || 0) + commissionAmount).toFixed(2));
@@ -257,7 +603,7 @@ function creditTeamCommission(
     user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
   }
 
-  const newWorkingBalance = isUsd ? user.usdBalance : user.etbBalance;
+  const newWorkingBalance = isUsd ? user.usdBalance! : user.etbBalance!;
   const activeVip = isUsd ? (user.vipLevel || 1) : (user.etbVipLevel || 1);
 
   if ((user.activeCurrency === 'ETB') === !isUsd) {
@@ -271,7 +617,6 @@ function creditTeamCommission(
   const tierLabel = tierLevel === 1 ? 'Tier 1 (Direct A - 16%)' : tierLevel === 2 ? 'Tier 2 (Sub-tier B - 8%)' : 'Tier 3 (Sub-tier C - 4%)';
   const unitLabel = isUsd ? 'USDT' : 'ETB';
 
-  // 1. Separate Income Record for Team Commission Ledger
   const incRecord: IncomeRecord = {
     id: incId,
     userId: user.id,
@@ -293,7 +638,6 @@ function creditTeamCommission(
   };
   incomeRecords.unshift(incRecord);
 
-  // 2. Separate Transaction Record for General / Commission Ledger
   const txRecord: Transaction = {
     id: txId,
     userId: user.id,
@@ -315,66 +659,6 @@ function creditTeamCommission(
 
   persistDb(`Team Commission Credited: +${commissionAmount.toFixed(2)} ${unitLabel} from ${sourceMemberName}`);
   return { commissionAmount, txId, incId, incRecord, txRecord };
-}
-
-/**
- * Distribute multi-level team commission ONLY from member's daily ticket profit/income.
- * - A Level (Direct Inviter): 16% (0.16)
- * - B Level (Tier 2 Inviter): 8% (0.08)
- * - C Level (Tier 3 Inviter): 4% (0.04)
- * Rules:
- * 1. Strictly calculated from ticket income/profit only.
- * 2. NO commissions calculated from deposits/recharges.
- * 3. NO automatic first-deposit rewards to member or inviter.
- */
-function distributeTicketProfitTeamCommissions(sourceUserId: string, ticketProfit: number, ticketName?: string, currency: 'USD' | 'ETB' = 'USD') {
-  if (!ticketProfit || ticketProfit <= 0) return;
-  const sourceUser = users[sourceUserId];
-  if (!sourceUser) return;
-
-  // Level A (Direct inviter - 16%)
-  const uplineAId = sourceUser.inviterId;
-  if (uplineAId && users[uplineAId] && uplineAId !== sourceUserId) {
-    creditTeamCommission(
-      uplineAId,
-      sourceUser.id,
-      sourceUser.username,
-      1,
-      ticketProfit,
-      `A-Level 16% Team Commission from ${sourceUser.username}'s ticket profit (${ticketName || 'Daily Ticket Yield'})`,
-      currency
-    );
-
-    // Level B (Tier 2 inviter - 8%)
-    const uplineA = users[uplineAId];
-    const uplineBId = uplineA.inviterId;
-    if (uplineBId && users[uplineBId] && uplineBId !== uplineAId && uplineBId !== sourceUserId) {
-      creditTeamCommission(
-        uplineBId,
-        sourceUser.id,
-        sourceUser.username,
-        2,
-        ticketProfit,
-        `B-Level 8% Team Commission from ${sourceUser.username}'s ticket profit (${ticketName || 'Daily Ticket Yield'})`,
-        currency
-      );
-
-      // Level C (Tier 3 inviter - 4%)
-      const uplineB = users[uplineBId];
-      const uplineCId = uplineB.inviterId;
-      if (uplineCId && users[uplineCId] && uplineCId !== uplineBId && uplineCId !== uplineAId && uplineCId !== sourceUserId) {
-        creditTeamCommission(
-          uplineCId,
-          sourceUser.id,
-          sourceUser.username,
-          3,
-          ticketProfit,
-          `C-Level 4% Team Commission from ${sourceUser.username}'s ticket profit (${ticketName || 'Daily Ticket Yield'})`,
-          currency
-        );
-      }
-    }
-  }
 }
 
 /**
@@ -485,6 +769,19 @@ function getReferralsForUser(user: User): ReferralMember[] {
   const result: ReferralMember[] = [];
   const seenUsernames = new Set<string>();
 
+  const computeQualification = (matchUser: User) => {
+    const usdBal = matchUser.usdBalance ?? (matchUser.activeCurrency !== 'ETB' ? (matchUser.balance || 0) : 0);
+    const usdDep = matchUser.usdTotalDeposit ?? (matchUser.activeCurrency !== 'ETB' ? (matchUser.totalDeposit || 0) : 0);
+    const etbBal = matchUser.etbBalance ?? (matchUser.activeCurrency === 'ETB' ? (matchUser.balance || 0) : 0);
+    const etbDep = matchUser.etbTotalDeposit ?? (matchUser.activeCurrency === 'ETB' ? (matchUser.totalDeposit || 0) : 0);
+    return {
+      usdQualified: usdBal >= 30 || usdDep >= 30,
+      etbQualified: etbBal >= 2000 || etbDep >= 2000,
+      displayBalance: matchUser.activeCurrency === 'ETB' ? etbBal : usdBal,
+      displayDeposit: matchUser.activeCurrency === 'ETB' ? etbDep : usdDep
+    };
+  };
+
   // 1. Strict ownership check: Only referrals specifically belonging to this user
   for (const r of referrals) {
     const isOwner = Boolean(
@@ -493,45 +790,53 @@ function getReferralsForUser(user: User): ReferralMember[] {
     );
 
     if (isOwner) {
-      // Synchronize live balance & deposit with real registered account if it exists
       const matchUser = Object.values(users).find(u => u.username.toLowerCase() === r.username.toLowerCase());
       if (matchUser) {
-        r.balance = matchUser.balance || 0;
-        r.totalDeposit = (matchUser as any).totalDeposit !== undefined ? (matchUser as any).totalDeposit : r.totalDeposit;
-        if (r.balance >= 30 || r.totalDeposit >= 30) {
-          r.isValid = true;
-          r.disqualifiedReason = undefined;
-        }
+        const qual = computeQualification(matchUser);
+        const enriched: ReferralMember & { activeCurrency?: string } = {
+          ...r,
+          balance: qual.displayBalance,
+          totalDeposit: qual.displayDeposit > 0 ? qual.displayDeposit : r.totalDeposit,
+          isValid: r.isValid || qual.usdQualified || qual.etbQualified,
+          disqualifiedReason: (r.isValid || qual.usdQualified || qual.etbQualified) ? undefined : r.disqualifiedReason,
+          activeCurrency: matchUser.activeCurrency || 'USD'
+        };
+        result.push(enriched);
+      } else {
+        result.push(r);
       }
-      result.push(r);
       seenUsernames.add(r.username.toLowerCase());
     }
   }
 
-  // 2. Also inspect all registered accounts in database that have inviterId === user.id or referredBy === user.referralCode
+  // 2. Also inspect registered accounts connected via 3-tier referral hierarchy without mutating historical records
   for (const regUser of Object.values(users)) {
     if (regUser.id === user.id) continue;
-    const isDirect = (regUser.inviterId && regUser.inviterId === user.id) ||
-      (user.referralCode && regUser.referredBy && regUser.referredBy.trim().toUpperCase() === user.referralCode.trim().toUpperCase());
+    if (seenUsernames.has(regUser.username.toLowerCase())) continue;
 
-    if (isDirect && !seenUsernames.has(regUser.username.toLowerCase())) {
-      const isQual = ((regUser.balance || 0) >= 30 || ((regUser as any).totalDeposit || 0) >= 30);
-      const newRef: ReferralMember = {
-        id: `ref-${regUser.id}`,
+    const uplines = resolveThreeLevelUplines(regUser.id);
+    const matchedLevel = uplines.find(u => u.uplineId === user.id);
+
+    if (matchedLevel) {
+      const qual = computeQualification(regUser);
+      const isQual = qual.usdQualified || qual.etbQualified;
+      const prefix = matchedLevel.tier === 1 ? 'ref' : `ref-lvl${matchedLevel.tier}`;
+      const newRef: ReferralMember & { activeCurrency?: string } = {
+        id: `${prefix}-${regUser.id}`,
         userId: user.id,
         uplineId: user.id,
         username: regUser.username,
         email: regUser.email || `${regUser.username.toLowerCase()}@jambase.vip`,
         avatar: regUser.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80',
         registeredAt: regUser.createdAt || new Date().toISOString(),
-        totalDeposit: (regUser as any).totalDeposit || 0,
+        totalDeposit: qual.displayDeposit,
         totalPurchases: (regUser as any).recordExpenditure || 0,
-        balance: regUser.balance || 0,
+        balance: qual.displayBalance,
         isValid: isQual,
-        disqualifiedReason: isQual ? undefined : 'Pending initial recharge of $30.00 USDT+',
-        level: 1
+        disqualifiedReason: isQual ? undefined : 'Pending initial recharge ($30+ USD or 2,000+ ETB)',
+        level: matchedLevel.tier,
+        activeCurrency: regUser.activeCurrency || 'USD'
       };
-      referrals.push(newRef);
       result.push(newRef);
       seenUsernames.add(regUser.username.toLowerCase());
     }
@@ -542,14 +847,7 @@ function getReferralsForUser(user: User): ReferralMember[] {
 
 /**
  * Recalculate user's VIP level, valid direct members count, daily ticket balance cycle, and income pause state
- * VIP 1: $10–$499 — 1.9% daily profit
- * VIP 2: $500–$1,999 — 2.5% daily profit — 3 valid direct members required
- * VIP 3: $2,000–$4,999 — 3.0% daily profit — 5 valid direct members required
- * VIP 4: $5,000–$20,000 — 4.0% daily profit — 10 valid direct members required
- * VIP 5: $20,000–$50,000 — 5.0% daily profit — 20 valid direct members required
- * VIP 6: $50,000–$500,000 — 6.0% daily profit — 50 valid direct members required
- * 
- * NOTE: User balance, accumulated VIP profits, accumulated team commission, income records,
+ * NOTE: User balance, accumulated VIP profits, accumulated commissions, income records,
  * and transaction history are NEVER overwritten or reset!
  */
 function recalculateUserState(userId: string = PRIMARY_USER_ID) {
@@ -595,9 +893,15 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
     user.usdTotalVipProfit = Number(usdVipSum.toFixed(2));
   }
+  if (user.usdTotalTaskCommission === undefined || user.usdTotalTaskCommission === null) {
+    const usdTaskCommSum = taskCommissions
+      .filter(tc => tc.uplineUserId === user.id && tc.currency === 'USD')
+      .reduce((sum, tc) => sum + (tc.commissionAmount || 0), 0);
+    user.usdTotalTaskCommission = Number(usdTaskCommSum.toFixed(2));
+  }
   if (user.usdTotalTeamCommission === undefined || user.usdTotalTeamCommission === null) {
     const usdCommSum = incomeRecords
-      .filter(r => r.userId === user.id && (r.currency || 'USD') === 'USD' && r.categoryType === 'team_commission')
+      .filter(r => r.userId === user.id && (r.currency || 'USD') === 'USD' && (r.categoryType === 'team_commission' || r.categoryType === 'task_commission'))
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
     user.usdTotalTeamCommission = Number(usdCommSum.toFixed(2));
   }
@@ -611,9 +915,15 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
     user.etbTotalVipProfit = Number(etbVipSum.toFixed(2));
   }
+  if (user.etbTotalTaskCommission === undefined || user.etbTotalTaskCommission === null) {
+    const etbTaskCommSum = taskCommissions
+      .filter(tc => tc.uplineUserId === user.id && tc.currency === 'ETB')
+      .reduce((sum, tc) => sum + (tc.commissionAmount || 0), 0);
+    user.etbTotalTaskCommission = Number(etbTaskCommSum.toFixed(2));
+  }
   if (user.etbTotalTeamCommission === undefined || user.etbTotalTeamCommission === null) {
     const etbCommSum = incomeRecords
-      .filter(r => r.userId === user.id && r.currency === 'ETB' && r.categoryType === 'team_commission')
+      .filter(r => r.userId === user.id && r.currency === 'ETB' && (r.categoryType === 'team_commission' || r.categoryType === 'task_commission'))
       .reduce((sum, r) => sum + (r.incomeAmount || 0), 0);
     user.etbTotalTeamCommission = Number(etbCommSum.toFixed(2));
   }
@@ -631,10 +941,13 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
     user.todayTicketIncome = 0;
     user.todayVipProfit = 0;
     user.todayTeamCommission = 0;
+    user.todayTaskCommission = 0;
     user.todayUsdProfit = 0;
     user.todayUsdTeamCommission = 0;
+    user.todayUsdTaskCommission = 0;
     user.todayEtbProfit = 0;
     user.todayEtbTeamCommission = 0;
+    user.todayEtbTaskCommission = 0;
   }
 
   // Calculate valid direct members and total team metrics from real referral relationships
@@ -642,8 +955,7 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
   const validDirectMembers = userReferrals.filter(r =>
     ((r as any).userId === user.id || (r as any).uplineId === user.id) &&
     r.level === 1 &&
-    r.isValid &&
-    ((r.totalDeposit || 0) >= 30 || (r.balance || 0) >= 30)
+    r.isValid
   ).length;
   user.validDirectMembersCount = validDirectMembers;
   user.totalTeamMembersCount = userReferrals.length;
@@ -707,8 +1019,10 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
   user.totalAssets = isEtbActive ? user.etbTotalAssets : user.usdTotalAssets;
   user.totalVipProfit = isEtbActive ? (user.etbTotalVipProfit || 0) : (user.usdTotalVipProfit || 0);
   user.totalTeamCommission = isEtbActive ? (user.etbTotalTeamCommission || 0) : (user.usdTotalTeamCommission || 0);
+  user.totalTaskCommission = isEtbActive ? (user.etbTotalTaskCommission || 0) : (user.usdTotalTaskCommission || 0);
   user.todayVipProfit = isEtbActive ? (user.todayEtbProfit || 0) : (user.todayUsdProfit || 0);
   user.todayTeamCommission = isEtbActive ? (user.todayEtbTeamCommission || 0) : (user.todayUsdTeamCommission || 0);
+  user.todayTaskCommission = isEtbActive ? (user.todayEtbTaskCommission || 0) : (user.todayUsdTaskCommission || 0);
   user.totalEarnedIncome = isEtbActive ? (user.etbTotalEarnedIncome || 0) : (user.usdTotalEarnedIncome || 0);
   user.lastProfitClaimDate = isEtbActive ? user.lastProfitClaimDate_ETB : user.lastProfitClaimDate_USD;
 
@@ -843,6 +1157,10 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
   const user = recalculateUserState(targetId);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
+  if (user.status === 'suspended' || user.status === 'frozen') {
+    return res.status(403).json({ error: 'Account is restricted and cannot execute daily income tasks.' });
+  }
+
   const requestedCurrency = String(req.body?.currency || req.query?.currency || user.activeCurrency || 'USD').toUpperCase();
   if (requestedCurrency !== 'USD' && requestedCurrency !== 'ETB') {
     return res.status(400).json({ error: 'Currency must be USD or ETB.' });
@@ -927,7 +1245,14 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
       createdAt: new Date().toISOString()
     });
 
-    distributeTicketProfitTeamCommissions(user.id, dailyProfit, `ETB VIP ${etbTierNum} Daily Profit`, 'ETB');
+    const taskCommissionResult = distributeTaskCommissions({
+      sourceUserId: user.id,
+      taskKey: `GRAB:ETB:${user.id}:${todayUtc}`,
+      taskType: 'grab_daily_etb',
+      taskTitle: `ETB VIP ${etbTierNum} Daily Compound Task`,
+      taskProfitAmount: dailyProfit,
+      currency: 'ETB'
+    });
 
     recalculateUserState(user.id);
     persistDb(`Daily ETB VIP Grab Claimed: +${dailyProfit} ETB by ${user.username}`);
@@ -942,6 +1267,7 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
       appliedRate,
       vipLevel: etbTierNum,
       newBalance: newWorkingBalance,
+      taskCommissionsDistributed: taskCommissionResult.distributedCount,
       user
     });
   }
@@ -1030,7 +1356,14 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     createdAt: new Date().toISOString()
   });
 
-  distributeTicketProfitTeamCommissions(user.id, dailyProfit, `VIP ${user.vipLevel} Grab Revenue (USDT)`, 'USD');
+  const taskCommissionResult = distributeTaskCommissions({
+    sourceUserId: user.id,
+    taskKey: `GRAB:USD:${user.id}:${todayUtc}`,
+    taskType: 'grab_daily_usd',
+    taskTitle: `VIP ${user.vipLevel} Daily Grab Revenue Task (USDT)`,
+    taskProfitAmount: dailyProfit,
+    currency: 'USD'
+  });
 
   recalculateUserState(user.id);
   persistDb(`Daily USD VIP Grab Claimed: +$${dailyProfit} USDT by ${user.username}`);
@@ -1045,6 +1378,7 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     appliedRate,
     vipLevel: user.vipLevel,
     newBalance: newWorkingBalance,
+    taskCommissionsDistributed: taskCommissionResult.distributedCount,
     user
   });
 };
@@ -1075,6 +1409,10 @@ app.get('/api/ledger/breakdown', (req, res) => {
   const teamCommissionIncome = userRecords.filter(r => r.categoryType === 'team_commission');
   const teamCommissionTransactions = userTx.filter(t => t.type === 'team_commission' || t.category === 'team_commission' || t.type === 'referral_commission');
 
+  const taskCommissionIncome = userRecords.filter(r => r.categoryType === 'task_commission');
+  const taskCommissionTransactions = userTx.filter(t => t.type === 'task_commission' || t.category === 'task_commission');
+  const userTaskCommissionRecords = taskCommissions.filter(tc => tc.uplineUserId === user.id && tc.currency === activeCurrency);
+
   const depositTransactions = userTx.filter(t => t.type === 'deposit' || t.category === 'deposit');
   const withdrawalTransactions = userTx.filter(t => t.type === 'withdrawal' || t.category === 'withdrawal');
   const purchaseTransactions = userTx.filter(t => t.type === 'ticket_purchase' || t.category === 'ticket_purchase');
@@ -1089,6 +1427,8 @@ app.get('/api/ledger/breakdown', (req, res) => {
   const todayVipProfit = isEtb ? (user.todayEtbProfit || 0) : (user.todayUsdProfit || 0);
   const totalTeamCommission = isEtb ? (user.etbTotalTeamCommission || 0) : (user.usdTotalTeamCommission || 0);
   const todayTeamCommission = isEtb ? (user.todayEtbTeamCommission || 0) : (user.todayUsdTeamCommission || 0);
+  const totalTaskCommission = isEtb ? (user.etbTotalTaskCommission || 0) : (user.usdTotalTaskCommission || 0);
+  const todayTaskCommission = isEtb ? (user.todayEtbTaskCommission || 0) : (user.todayUsdTaskCommission || 0);
   const totalEarnedIncome = isEtb ? (user.etbTotalEarnedIncome || 0) : (user.usdTotalEarnedIncome || 0);
 
   res.json({
@@ -1105,6 +1445,8 @@ app.get('/api/ledger/breakdown', (req, res) => {
       todayVipProfit,
       totalTeamCommission,
       todayTeamCommission,
+      totalTaskCommission,
+      todayTaskCommission,
       totalEarnedIncome,
       commissionRates: {
         tier1: '16.0%',
@@ -1117,6 +1459,13 @@ app.get('/api/ledger/breakdown', (req, res) => {
       todayVipProfit,
       records: vipProfitIncome,
       transactions: vipProfitTransactions
+    },
+    taskCommissionLedger: {
+      totalTaskCommission,
+      todayTaskCommission,
+      records: userTaskCommissionRecords,
+      incomeRecords: taskCommissionIncome,
+      transactions: taskCommissionTransactions
     },
     teamCommissionLedger: {
       totalTeamCommission,
@@ -1135,44 +1484,57 @@ app.get('/api/ledger/breakdown', (req, res) => {
   });
 });
 
-// POST Claim or Distribute Team Rebate / Commission (16% / 8% / 4%)
-app.post('/api/team/claim-commission', (req, res) => {
+// GET Dedicated Team Task Commission Ledger & Breakdown (16% Level A / 8% Level B / 4% Level C)
+app.get('/api/task-commissions', (req, res) => {
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = recalculateUserState(targetId);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  // Commission rebate from member's own verified direct referrals
-  const userReferrals = getReferralsForUser(user);
-  const validDirects = userReferrals.filter(r => ((r as any).uplineId === user.id || (r as any).userId === user.id) && r.level === 1 && r.isValid);
-  if (validDirects.length === 0) {
-    return res.status(400).json({ error: 'No active direct team members available for rebate claim.' });
-  }
+  const requestedCur = String(req.query.currency || '').toUpperCase();
+  const hasCurFilter = requestedCur === 'USD' || requestedCur === 'ETB';
 
-  // Credit a realistic rebate reward from the first active referral for testing/claiming
-  const ref = validDirects[0];
-  const yieldSimulated = 50.0; // base yield activity
-  const result = creditTeamCommission(
-    user.id,
-    ref.id,
-    ref.username,
-    1, // Tier 1 Direct (16%)
-    yieldSimulated,
-    `Direct Level A 16.0% commission from ${ref.username}'s daily concert yield ($${yieldSimulated.toFixed(2)})`
-  );
+  const allUserCommissions = taskCommissions.filter(tc => tc.uplineUserId === user.id);
+  const filteredCommissions = hasCurFilter
+    ? allUserCommissions.filter(tc => tc.currency === requestedCur)
+    : allUserCommissions;
 
-  if (!result) {
-    return res.status(400).json({ error: 'Failed to process team commission' });
-  }
-
-  recalculateUserState(user.id);
+  const computeCurrencyBreakdown = (cur: CurrencyCode) => {
+    const list = allUserCommissions.filter(tc => tc.currency === cur);
+    const levelA = list.filter(tc => tc.level === 'A');
+    const levelB = list.filter(tc => tc.level === 'B');
+    const levelC = list.filter(tc => tc.level === 'C');
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    return {
+      currency: cur,
+      totalEarned: Number(list.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)),
+      todayEarned: Number(list.filter(r => r.utcDate === todayUtc).reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)),
+      totalCount: list.length,
+      levels: {
+        A: { rate: 0.16, count: levelA.length, total: Number(levelA.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)) },
+        B: { rate: 0.08, count: levelB.length, total: Number(levelB.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)) },
+        C: { rate: 0.04, count: levelC.length, total: Number(levelC.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)) }
+      }
+    };
+  };
 
   res.json({
     success: true,
-    message: `Successfully credited +$${result.commissionAmount.toFixed(2)} USDT team commission (Tier 1 - 16%) into your dedicated Team Commission ledger!`,
-    commissionAmount: result.commissionAmount,
-    txId: result.txId,
-    user
+    rates: { A: 0.16, B: 0.08, C: 0.04 },
+    summary: {
+      USD: computeCurrencyBreakdown('USD'),
+      ETB: computeCurrencyBreakdown('ETB')
+    },
+    records: filteredCommissions
+  });
+});
+
+// Disabled manual synthetic commission claim endpoint:
+// Task Commissions are strictly calculated and credited automatically when team members complete eligible tasks.
+app.post('/api/team/claim-commission', (req, res) => {
+  return res.status(400).json({
+    success: false,
+    error: 'Manual team rebate claims are disabled. Task Commissions (Level A: 16%, Level B: 8%, Level C: 4%) are calculated and credited automatically when team members complete eligible tasks.'
   });
 });
 
@@ -1834,7 +2196,7 @@ app.post('/api/finance/withdraw', (req, res) => {
   });
 });
 
-// GET Team & Referrals (Commission tiers 16% / 8% / 4%)
+// GET Team & Referrals (Task Commission tiers: Level A 16% / Level B 8% / Level C 4%)
 app.get('/api/team', (req, res) => {
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
@@ -1842,6 +2204,10 @@ app.get('/api/team', (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
   
   const userReferrals = getReferralsForUser(user);
+  const userTaskCommissions = taskCommissions.filter(tc => tc.uplineUserId === user.id);
+  const sumLevel = (cur: CurrencyCode, lvl: 'A' | 'B' | 'C') =>
+    Number(userTaskCommissions.filter(tc => tc.currency === cur && tc.level === lvl).reduce((s, r) => s + r.commissionAmount, 0).toFixed(2));
+
   res.json({
     user,
     referrals: userReferrals,
@@ -1849,6 +2215,23 @@ app.get('/api/team', (req, res) => {
       tier1: 0.16, // 16% Level A direct
       tier2: 0.08, // 8% Level B
       tier3: 0.04  // 4% Level C
+    },
+    taskCommissionSummary: {
+      USD: {
+        total: user.usdTotalTaskCommission || 0,
+        today: user.todayUsdTaskCommission || 0,
+        levelA: sumLevel('USD', 'A'),
+        levelB: sumLevel('USD', 'B'),
+        levelC: sumLevel('USD', 'C')
+      },
+      ETB: {
+        total: user.etbTotalTaskCommission || 0,
+        today: user.todayEtbTaskCommission || 0,
+        levelA: sumLevel('ETB', 'A'),
+        levelB: sumLevel('ETB', 'B'),
+        levelC: sumLevel('ETB', 'C')
+      },
+      recentRecords: userTaskCommissions.slice(0, 30)
     },
     summary: {
       directValidCount: userReferrals.filter(r => r.level === 1 && r.isValid).length,
@@ -1994,41 +2377,50 @@ app.post('/api/tasks/claim', (req, res) => {
     });
   }
 
-  // Grant reward to USD available balance
+  // Grant personal milestone reward to USD available balance (never triggers Task Commission)
+  const prevUsd = user.usdBalance || 0;
   user.claimedTaskIds.push(taskId);
-  user.usdBalance = Number(((user.usdBalance || 0) + rewardAmount).toFixed(2));
-  user.balance = user.usdBalance;
-  user.totalEarnedIncome = Number(((user.totalEarnedIncome || 0) + rewardAmount).toFixed(2));
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  user.usdBalance = Number((prevUsd + rewardAmount).toFixed(2));
+  user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
+  user.usdTotalEarnedIncome = Number(((user.usdTotalEarnedIncome || 0) + rewardAmount).toFixed(2));
+  user.balance = user.activeCurrency === 'ETB' ? (user.etbBalance || 0) : user.usdBalance;
+  user.totalEarnedIncome = user.activeCurrency === 'ETB' ? (user.etbTotalEarnedIncome || 0) : user.usdTotalEarnedIncome;
+  user.totalAssets = user.activeCurrency === 'ETB' ? (user.etbTotalAssets || 0) : user.usdTotalAssets;
+
+  const taskTxId = generateUniqueId('TXN-TASK');
+  const taskIncId = generateUniqueId('INC-TASK');
 
   // Add transaction
   transactions.unshift({
-    id: `TXN-TASK-${Date.now()}`,
+    id: taskTxId,
     userId: user.id,
     type: 'task_reward',
+    category: 'task_reward',
     amount: rewardAmount,
     currency: 'USD',
+    previousBalance: prevUsd,
+    newBalance: user.usdBalance,
     status: 'completed',
     title: `Task Reward: ${taskTitle}`,
     description: `Claimed +$${rewardAmount.toFixed(2)} USDT directly to available balance`,
     createdAt: new Date().toISOString()
   });
 
-  // Add Income record
+  // Add Income record with clean 'task_reward' categoryType
   incomeRecords.unshift({
-    id: `INC-TASK-${Date.now().toString().slice(-6)}`,
+    id: taskIncId,
     userId: user.id,
     ticketName: taskTitle,
-    categoryType: 'ticket',
-    previousBalance: Number((user.balance - rewardAmount).toFixed(2)),
+    categoryType: 'task_reward',
+    previousBalance: prevUsd,
     incomeAmount: rewardAmount,
     currency: 'USD',
     vipLevel: user.vipLevel,
     dailyRate: 0,
-    newBalance: user.balance,
+    newBalance: user.usdBalance,
     timestamp: new Date().toISOString(),
     status: 'credited',
-    transactionId: `TXN-TASK-${Date.now()}`,
+    transactionId: taskTxId,
     notes: `Task Milestone Reward: ${taskTitle} (+$${rewardAmount.toFixed(2)} USDT)`
   });
 
@@ -2060,17 +2452,23 @@ app.post('/api/welfare/attendance', (req, res) => {
   user.lastAttendanceClaimDate = todayStr;
   user.attendanceStreak = (user.attendanceStreak || 0) + 1;
   const rewardAmount = 1.00;
-  user.usdBalance = Number(((user.usdBalance || 0) + rewardAmount).toFixed(2));
-  user.balance = user.usdBalance;
-  user.totalEarnedIncome = Number(((user.totalEarnedIncome || 0) + rewardAmount).toFixed(2));
-  user.totalAssets = Number((user.balance + user.frozenBalance).toFixed(2));
+  const prevUsd = user.usdBalance || 0;
+  user.usdBalance = Number((prevUsd + rewardAmount).toFixed(2));
+  user.usdTotalAssets = Number((user.usdBalance + (user.usdFrozenBalance || 0)).toFixed(2));
+  user.usdTotalEarnedIncome = Number(((user.usdTotalEarnedIncome || 0) + rewardAmount).toFixed(2));
+  user.balance = user.activeCurrency === 'ETB' ? (user.etbBalance || 0) : user.usdBalance;
+  user.totalEarnedIncome = user.activeCurrency === 'ETB' ? (user.etbTotalEarnedIncome || 0) : user.usdTotalEarnedIncome;
+  user.totalAssets = user.activeCurrency === 'ETB' ? (user.etbTotalAssets || 0) : user.usdTotalAssets;
 
   transactions.unshift({
-    id: `TXN-ATTEND-${Date.now()}`,
+    id: generateUniqueId('TXN-ATTEND'),
     userId: user.id,
-    type: 'deposit',
+    type: 'task_reward',
+    category: 'task_reward',
     amount: rewardAmount,
     currency: 'USD',
+    previousBalance: prevUsd,
+    newBalance: user.usdBalance,
     status: 'completed',
     title: 'Daily Attendance Reward',
     description: `Claimed +$1.00 USDT daily check-in bonus (Streak Day ${user.attendanceStreak})`,
@@ -2188,33 +2586,15 @@ app.post('/api/auth/register', (req, res) => {
 
   users[cleanUserId] = newUser;
 
-  // If referred by another user, immediately attach to upline's team and multi-tier hierarchy
+  // If referred by another user, immediately attach to upline's 3-tier hierarchy (Level A, B, C)
   if (uplineId && inviterUser) {
-    // 1. Direct Level 1 Referral for the inviter
-    const directRef: ReferralMember = {
-      id: `ref-${cleanUserId}`,
-      userId: uplineId,
-      uplineId: uplineId,
-      username: newUser.username,
-      email: newUser.email,
-      avatar: newUser.avatar,
-      registeredAt: newUser.createdAt,
-      totalDeposit: 0,
-      totalPurchases: 0,
-      balance: 0,
-      isValid: false,
-      disqualifiedReason: 'Pending initial recharge of $30.00 USDT+',
-      level: 1
-    };
-    referrals.push(directRef);
-
-    // 2. Sub-tier Level 2 (upline of inviter)
-    if (inviterUser.inviterId && users[inviterUser.inviterId]) {
-      const lvl2User = users[inviterUser.inviterId];
+    const resolvedUplines = resolveThreeLevelUplines(cleanUserId);
+    for (const up of resolvedUplines) {
+      const prefix = up.tier === 1 ? 'ref' : `ref-lvl${up.tier}`;
       referrals.push({
-        id: `ref-lvl2-${cleanUserId}`,
-        userId: lvl2User.id,
-        uplineId: lvl2User.id,
+        id: `${prefix}-${cleanUserId}`,
+        userId: up.uplineId,
+        uplineId: up.uplineId,
         username: newUser.username,
         email: newUser.email,
         avatar: newUser.avatar,
@@ -2223,34 +2603,11 @@ app.post('/api/auth/register', (req, res) => {
         totalPurchases: 0,
         balance: 0,
         isValid: false,
-        disqualifiedReason: 'Pending initial recharge of $30.00 USDT+',
-        level: 2
+        disqualifiedReason: 'Pending initial recharge ($30+ USD or 2,000+ ETB)',
+        level: up.tier
       });
-      recalculateUserState(lvl2User.id);
-
-      // 3. Sub-tier Level 3 (upline of level 2)
-      if (lvl2User.inviterId && users[lvl2User.inviterId]) {
-        const lvl3User = users[lvl2User.inviterId];
-        referrals.push({
-          id: `ref-lvl3-${cleanUserId}`,
-          userId: lvl3User.id,
-          uplineId: lvl3User.id,
-          username: newUser.username,
-          email: newUser.email,
-          avatar: newUser.avatar,
-          registeredAt: newUser.createdAt,
-          totalDeposit: 0,
-          totalPurchases: 0,
-          balance: 0,
-          isValid: false,
-          disqualifiedReason: 'Pending initial recharge of $30.00 USDT+',
-          level: 3
-        });
-        recalculateUserState(lvl3User.id);
-      }
+      recalculateUserState(up.uplineId);
     }
-
-    recalculateUserState(uplineId);
   }
 
   recalculateUserState(cleanUserId);
@@ -2765,6 +3122,7 @@ app.get('/api/admin/members/:id', requireAdminAuth, (req, res) => {
 
   const userTransactions = transactions.filter(t => t.userId === user.id);
   const userIncomeRecords = incomeRecords.filter(r => r.userId === user.id);
+  const userTaskCommissions = taskCommissions.filter(tc => tc.uplineUserId === user.id || tc.sourceUserId === user.id);
   const userPurchases = purchases.filter(p => p.userId === user.id);
   const userWithdrawals = withdrawals.filter(w => w.userId === user.id || w.username === user.username);
   const userDeposits = deposits.filter(d => d.userId === user.id || d.username === user.username);
@@ -2779,6 +3137,7 @@ app.get('/api/admin/members/:id', requireAdminAuth, (req, res) => {
     },
     transactions: userTransactions,
     incomeRecords: userIncomeRecords,
+    taskCommissions: userTaskCommissions,
     purchases: userPurchases,
     withdrawals: userWithdrawals,
     deposits: userDeposits,
@@ -3071,6 +3430,15 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
   const usdInit = isEtb ? 0 : initBal;
   const etbInit = isEtb ? initBal : 0;
 
+  const cleanReferredBy = referredBy?.trim() || undefined;
+  let inviterUser: User | undefined = undefined;
+  if (cleanReferredBy) {
+    const cleanRefUpper = cleanReferredBy.toUpperCase();
+    inviterUser = Object.values(users).find(
+      u => u.referralCode && u.referralCode.trim().toUpperCase() === cleanRefUpper
+    );
+  }
+
   const newUser: User & { password?: string } = {
     id: newId,
     username: cleanUser,
@@ -3093,7 +3461,8 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
     vipLevel: vLevel,
     etbVipLevel: eLevel,
     referralCode: referralCode?.trim() || `JB${Math.floor(100000 + Math.random() * 900000)}`,
-    referredBy: referredBy?.trim() || undefined,
+    referredBy: inviterUser ? inviterUser.referralCode : cleanReferredBy,
+    inviterId: inviterUser ? inviterUser.id : undefined,
     status: 'active',
     validDirectMembersCount: 0,
     totalTeamMembersCount: 0,
@@ -3119,6 +3488,30 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
   };
 
   users[newId] = newUser;
+
+  if (inviterUser) {
+    const resolvedUplines = resolveThreeLevelUplines(newId);
+    const isQual = isEtb ? etbInit >= 2000 : usdInit >= 30;
+    for (const up of resolvedUplines) {
+      const prefix = up.tier === 1 ? 'ref' : `ref-lvl${up.tier}`;
+      referrals.push({
+        id: `${prefix}-${newId}`,
+        userId: up.uplineId,
+        uplineId: up.uplineId,
+        username: newUser.username,
+        email: newUser.email,
+        avatar: newUser.avatar,
+        registeredAt: newUser.createdAt,
+        totalDeposit: initBal,
+        totalPurchases: 0,
+        balance: initBal,
+        isValid: isQual,
+        disqualifiedReason: isQual ? undefined : 'Pending initial recharge ($30+ USD or 2,000+ ETB)',
+        level: up.tier
+      });
+      recalculateUserState(up.uplineId);
+    }
+  }
 
   if (initBal > 0) {
     const unitLabel = isEtb ? 'ETB' : 'USDT';
@@ -3236,8 +3629,8 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     }
 
     recalculateUserState(user.id);
-    if (user.inviterId) {
-      recalculateUserState(user.inviterId);
+    for (const up of resolveThreeLevelUplines(user.id)) {
+      recalculateUserState(up.uplineId);
     }
     persistDb(`Admin Approved Recharge: #${dep.id} (+${formattedAmt}) for ${user.username}`);
 
@@ -3466,6 +3859,22 @@ app.post('/api/admin/referrals/:id/toggle-valid', requireAdminAuth, (req, res) =
   });
 });
 
+// GET Admin Task Commission Ledger & Audit Overview
+app.get('/api/admin/task-commissions', requireAdminAuth, (req, res) => {
+  const usdList = taskCommissions.filter(tc => tc.currency === 'USD');
+  const etbList = taskCommissions.filter(tc => tc.currency === 'ETB');
+  res.json({
+    success: true,
+    rates: { A: 0.16, B: 0.08, C: 0.04 },
+    totals: {
+      totalRecords: taskCommissions.length,
+      usdTotal: Number(usdList.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2)),
+      etbTotal: Number(etbList.reduce((s, r) => s + r.commissionAmount, 0).toFixed(2))
+    },
+    records: taskCommissions.slice(0, 200)
+  });
+});
+
 // POST Admin Distribute Multi-Tier Referral Commission (Protected with requireAdminAuth)
 app.post('/api/admin/distribute-team-commission', requireAdminAuth, (req, res) => {
   const { targetUserId, sourceMemberId, sourceMemberName, tierLevel, baseAmount, notes, currency } = req.body;
@@ -3607,7 +4016,7 @@ app.get('/api/admin/reports/etb', requireAdminAuth, (req, res) => {
   const pendingEtbWithdrawals = etbWithdrawals.filter(w => w.status === 'Pending');
 
   const etbVipProfitsTotal = Number(etbIncomeRecords.filter(r => r.categoryType === 'vip_profit' || r.categoryType === 'ticket').reduce((s, r) => s + r.incomeAmount, 0).toFixed(2));
-  const etbTeamCommissionsTotal = Number(etbIncomeRecords.filter(r => r.categoryType === 'team_commission').reduce((s, r) => s + r.incomeAmount, 0).toFixed(2));
+  const etbTeamCommissionsTotal = Number(etbIncomeRecords.filter(r => r.categoryType === 'team_commission' || r.categoryType === 'task_commission').reduce((s, r) => s + r.incomeAmount, 0).toFixed(2));
 
   const etbVipDistribution = {
     vip1: allUsersList.filter(u => (u.etbVipLevel || 1) === 1).length,

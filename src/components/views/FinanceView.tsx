@@ -713,6 +713,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   tx.type === 'daily_income' ||
                   tx.type === 'vip_profit' ||
                   tx.type === 'team_commission' ||
+                  tx.type === 'task_commission' ||
                   tx.type === 'referral_commission' ||
                   tx.type === 'task_reward';
                 return (
@@ -1585,6 +1586,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   tx.type === 'daily_income' ||
                   tx.type === 'vip_profit' ||
                   tx.type === 'team_commission' ||
+                  tx.type === 'task_commission' ||
                   tx.type === 'referral_commission' ||
                   tx.type === 'task_reward';
                 const txCur: CurrencyCode = tx.currency === 'ETB' ? 'ETB' : 'USD';

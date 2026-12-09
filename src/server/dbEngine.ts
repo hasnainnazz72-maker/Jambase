@@ -14,7 +14,8 @@ import {
   ReferralMember,
   PlatformNotice,
   AuditLogEntry,
-  PlatformCurrencyConfig
+  PlatformCurrencyConfig,
+  TaskCommissionRecord
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -32,6 +33,7 @@ export interface PlatformDatabaseSchema {
   referrals: ReferralMember[];
   purchases: TicketPurchase[];
   incomeRecords: IncomeRecord[];
+  taskCommissions?: TaskCommissionRecord[];
   transactions: Transaction[];
   withdrawals: WithdrawalRequest[];
   deposits: DepositRequest[];
@@ -774,10 +776,13 @@ class DatabaseManager {
             needsSave = true;
           }
 
-          // Ensure auditLogs array
+          // Ensure auditLogs and taskCommissions arrays in memory (without altering existing balances/transactions)
           if (!parsed.auditLogs) {
             parsed.auditLogs = [];
             needsSave = true;
+          }
+          if (!Array.isArray(parsed.taskCommissions)) {
+            parsed.taskCommissions = [];
           }
 
           // Ensure platform dual-currency configuration

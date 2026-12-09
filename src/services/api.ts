@@ -18,7 +18,8 @@ import {
   AdminMemberDetail,
   AuditLogEntry,
   CurrencyCode,
-  PlatformCurrencyConfig
+  PlatformCurrencyConfig,
+  TaskCommissionRecord
 } from '../types';
 
 export interface IncomeWalletSnapshot {
@@ -105,6 +106,23 @@ export interface TeamResponse {
     tier1: number;
     tier2: number;
     tier3: number;
+  };
+  taskCommissionSummary?: {
+    USD: {
+      total: number;
+      today: number;
+      levelA: number;
+      levelB: number;
+      levelC: number;
+    };
+    ETB: {
+      total: number;
+      today: number;
+      levelA: number;
+      levelB: number;
+      levelC: number;
+    };
+    recentRecords: TaskCommissionRecord[];
   };
   summary: {
     directValidCount: number;
@@ -582,6 +600,30 @@ export const api = {
     return res.json();
   },
 
+  async getTaskCommissions(currency?: CurrencyCode): Promise<{
+    success: boolean;
+    rates: { A: number; B: number; C: number };
+    summary: Record<CurrencyCode, {
+      currency: CurrencyCode;
+      totalEarned: number;
+      todayEarned: number;
+      totalCount: number;
+      levels: {
+        A: { rate: number; count: number; total: number };
+        B: { rate: number; count: number; total: number };
+        C: { rate: number; count: number; total: number };
+      };
+    }>;
+    records: TaskCommissionRecord[];
+  }> {
+    const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
+    const res = await fetch(`/api/task-commissions${query}`, {
+      headers: getUserHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to fetch task commission ledger');
+    return res.json();
+  },
+
   async getTasks(): Promise<TaskItem[]> {
     const res = await fetch('/api/tasks', {
       headers: getUserHeaders()
@@ -1011,6 +1053,20 @@ export const api = {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to create member');
+    return data;
+  },
+
+  async getAdminTaskCommissions(): Promise<{
+    success: boolean;
+    rates: { A: number; B: number; C: number };
+    totals: { totalRecords: number; usdTotal: number; etbTotal: number };
+    records: TaskCommissionRecord[];
+  }> {
+    const res = await fetch('/api/admin/task-commissions', {
+      headers: getAdminHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch admin task commissions');
     return data;
   },
 

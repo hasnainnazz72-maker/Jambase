@@ -1271,7 +1271,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                       <div className="space-y-2 max-h-[450px] overflow-y-auto pr-1">
                         {filteredTx.map((tx) => {
                           const isAdminAction = tx.adminAction || tx.category === 'admin_credit' || tx.category === 'admin_debit' || tx.id.includes('TXN-ADM');
-                          const isCredit = tx.type === 'deposit' || tx.type === 'vip_profit' || tx.type === 'team_commission' || tx.type === 'daily_income' || tx.adminAction === 'credit';
+                          const isCredit = tx.type === 'deposit' || tx.type === 'vip_profit' || tx.type === 'team_commission' || tx.type === 'task_commission' || tx.type === 'task_reward' || tx.type === 'daily_income' || tx.adminAction === 'credit';
                           const isEtb = tx.currency === 'ETB';
                           const formattedAmt = isEtb
                             ? `${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
