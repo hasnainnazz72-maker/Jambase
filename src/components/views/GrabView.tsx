@@ -1,85 +1,60 @@
 import React, { useState, useEffect } from 'react';
-import { Gift, Clock, Shield, Sparkles, CheckCircle2, AlertCircle, Award, RefreshCw, Wallet } from 'lucide-react';
+import {
+  Crown,
+  Clock,
+  Shield,
+  CheckCircle2,
+  AlertCircle,
+  Award,
+  RefreshCw,
+  Wallet
+} from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { User, VIPTier, CurrencyCode, PlatformCurrencyConfig } from '../../types';
+import { User, VIPTier, PlatformCurrencyConfig } from '../../types';
 import { api, IncomeResponse } from '../../services/api';
-import { ETB_VIP_TIERS, VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
+import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
+import { MNG_MEDIA } from '../../data/mngMedia';
 
 interface GrabViewProps {
   user: User | null;
   incomeData: IncomeResponse | null;
-  vipTiers?: VIPTier[];
   etbVipTiers?: VIPTier[];
   currencyConfig?: PlatformCurrencyConfig;
-  onSwitchCurrency?: (currency: CurrencyCode) => void;
   onRefresh: () => void;
   onNavigateTab: (tab: any) => void;
 }
 
 export const GrabView: React.FC<GrabViewProps> = ({
   user,
-  vipTiers = VIP_TIERS,
   etbVipTiers = ETB_VIP_TIERS,
   currencyConfig = DEFAULT_CURRENCY_CONFIG,
-  onSwitchCurrency,
   onRefresh,
   onNavigateTab
 }) => {
-  const activeCurrencyFromUser: CurrencyCode = user?.activeCurrency === 'ETB' ? 'ETB' : 'USD';
-  const [currencyMode, setCurrencyMode] = useState<CurrencyCode>(activeCurrencyFromUser);
-
-  useEffect(() => {
-    if (user?.activeCurrency === 'ETB' || user?.activeCurrency === 'USD') {
-      setCurrencyMode(user.activeCurrency);
-    }
-  }, [user?.activeCurrency]);
-
   const [grabbing, setGrabbing] = useState(false);
   const [grabProgress, setGrabProgress] = useState(0);
   const [grabStatusText, setGrabStatusText] = useState('');
   const [utcCountdown, setUtcCountdown] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; profit?: number } | null>(null);
 
-  const isEtb = currencyMode === 'ETB';
-  const workingBalance = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? 0);
-  const minRequiredBalance = isEtb
-    ? (currencyConfig.etbMinDeposit || 2000)
-    : (currencyConfig.usdMinDeposit || 10);
-  const currencyUnit = isEtb ? 'ETB' : 'USDT';
-
-  const currentVipLevel = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
-  const activeTierList = isEtb
-    ? (etbVipTiers.length > 0 ? etbVipTiers : ETB_VIP_TIERS)
-    : (vipTiers.length > 0 ? vipTiers : VIP_TIERS);
-  const matchedTier = activeTierList.find(t => t.level === currentVipLevel) || activeTierList[0];
-  const dailyRate = matchedTier?.dailyRate ?? (isEtb ? 0.02 : 0.019);
+  const workingBalance = user?.etbBalance ?? 0;
+  const minRequiredBalance = currencyConfig.etbMinDeposit || 2000;
+  const currentVipLevel = user?.etbVipLevel ?? 1;
+  const activeTierList = etbVipTiers.length > 0 ? etbVipTiers : ETB_VIP_TIERS;
+  const matchedTier = activeTierList.find((t) => t.level === currentVipLevel) || activeTierList[0];
+  const dailyRate = matchedTier?.dailyRate ?? 0.02;
 
   // ETB VIP 5 yield base caps at 5,000,000 ETB per spec
-  const eligibleBalance = isEtb ? Math.min(workingBalance, 5000000) : workingBalance;
+  const eligibleBalance = Math.min(workingBalance, 5000000);
   const estimatedDailyProfit = Number((eligibleBalance * dailyRate).toFixed(2));
 
   const todayUtc = new Date().toISOString().slice(0, 10);
-  const isClaimedToday = isEtb
-    ? user?.lastProfitClaimDate_ETB === todayUtc
-    : user?.lastProfitClaimDate_USD === todayUtc;
-  const todayProfit = isEtb
-    ? (user?.todayEtbProfit ?? (isClaimedToday ? estimatedDailyProfit : 0))
-    : (user?.todayUsdProfit ?? user?.todayVipProfit ?? (isClaimedToday ? estimatedDailyProfit : 0));
+  const isClaimedToday = user?.lastProfitClaimDate_ETB === todayUtc;
+  const todayProfit = user?.todayEtbProfit ?? (isClaimedToday ? estimatedDailyProfit : 0);
 
-  const handleToggleCurrency = (next: CurrencyCode) => {
-    setCurrencyMode(next);
-    setFeedback(null);
-    if (onSwitchCurrency) {
-      onSwitchCurrency(next);
-    }
-  };
+  const formatVal = (val: number) =>
+    `${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`;
 
-  const formatVal = (val: number) => {
-    const str = val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return isEtb ? `${str} ETB` : `$${str} USDT`;
-  };
-
-  // Live UTC Countdown to next 00:00:00 UTC reset
   useEffect(() => {
     const updateCountdown = () => {
       const now = new Date();
@@ -101,7 +76,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
     if (isClaimedToday) {
       setFeedback({
         type: 'error',
-        message: `You have already completed today's ${currencyMode} Grab (UTC ${todayUtc}). Next ${currencyMode} Grab unlocks in ${utcCountdown} (at 00:00:00 UTC).`
+        message: `You have already completed today's ETB Grab (UTC ${todayUtc}). Next Grab unlocks in ${utcCountdown} (at 00:00:00 UTC).`
       });
       return;
     }
@@ -109,28 +84,26 @@ export const GrabView: React.FC<GrabViewProps> = ({
     if (workingBalance < minRequiredBalance) {
       setFeedback({
         type: 'error',
-        message: isEtb
-          ? `Minimum balance required to perform ETB Grab is ${minRequiredBalance.toLocaleString()} ETB (ETB VIP 1). Please deposit ETB.`
-          : `Minimum balance required to perform USD Grab is $${minRequiredBalance.toFixed(2)} USDT (VIP 1). Please recharge your USD wallet.`
+        message: `Minimum balance required to perform ETB Grab is ${minRequiredBalance.toLocaleString()} ETB (ETB VIP 1). Please deposit ETB.`
       });
       return;
     }
 
     setGrabbing(true);
     setGrabProgress(15);
-    setGrabStatusText(`Connecting to live concert ${currencyUnit} revenue pool...`);
+    setGrabStatusText('Connecting to live concert ETB revenue pool...');
     setFeedback(null);
 
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 450));
     setGrabProgress(45);
-    setGrabStatusText(`Matching ${isEtb ? 'ETB ' : ''}VIP ${currentVipLevel} revenue order (${(dailyRate * 100).toFixed(1)}%)...`);
+    setGrabStatusText(`Matching ETB VIP ${currentVipLevel} revenue order (${(dailyRate * 100).toFixed(1)}%)...`);
 
-    await new Promise(r => setTimeout(r, 450));
+    await new Promise((r) => setTimeout(r, 450));
     setGrabProgress(80);
-    setGrabStatusText(`Allocating daily compound yield to your ${currencyUnit} balance...`);
+    setGrabStatusText('Allocating daily compound yield to your ETB balance...');
 
     try {
-      const res = await api.grab(currencyMode);
+      const res = await api.grab('ETB');
       setGrabProgress(100);
       setGrabStatusText('Grab completed successfully!');
 
@@ -138,16 +111,14 @@ export const GrabView: React.FC<GrabViewProps> = ({
         particleCount: 100,
         spread: 75,
         origin: { y: 0.6 },
-        colors: isEtb
-          ? ['#10B981', '#34D399', '#F59E0B', '#EAB308']
-          : ['#F59E0B', '#10B981', '#EAB308', '#EF4444', '#FFD700']
+        colors: ['#10B981', '#34D399', '#D8B268', '#F0D395']
       });
 
       const profitEarned = res.totalProfit || estimatedDailyProfit;
       setFeedback({
         type: 'success',
         profit: profitEarned,
-        message: `Grab Order Completed! Earned +${profitEarned.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currencyUnit} daily ${isEtb ? 'ETB ' : ''}VIP ${currentVipLevel} income. Your ${currencyUnit} balance has been compounded!`
+        message: `Grab Order Completed! Earned +${profitEarned.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB daily ETB VIP ${currentVipLevel} income. Your ETB balance has been compounded!`
       });
 
       onRefresh();
@@ -162,212 +133,202 @@ export const GrabView: React.FC<GrabViewProps> = ({
     }
   };
 
+  const canGrab = workingBalance >= minRequiredBalance && !isClaimedToday;
+
   return (
     <div id="grab-view-container" className="pb-28 space-y-4">
-      {/* Independent USD | ETB Currency Workspace Toggle */}
-      <div className="grid grid-cols-2 gap-1.5 p-1 bg-neutral-900 rounded-2xl border border-neutral-800 text-xs font-black">
-        <button
-          type="button"
-          id="grab-system-usd-btn"
-          onClick={() => handleToggleCurrency('USD')}
-          className={`py-2 rounded-xl transition-all ${
-            !isEtb
-              ? 'bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-white border border-[#E5A93C]/50'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          USD Grab (VIP {user?.vipLevel ?? 1})
-        </button>
-        <button
-          type="button"
-          id="grab-system-etb-btn"
-          onClick={() => handleToggleCurrency('ETB')}
-          className={`py-2 rounded-xl transition-all ${
-            isEtb
-              ? 'bg-gradient-to-r from-emerald-700 to-emerald-600 text-white border border-emerald-400/50'
-              : 'text-neutral-400 hover:text-white'
-          }`}
-        >
-          ETB Grab (ETB VIP {user?.etbVipLevel ?? 1})
-        </button>
-      </div>
-
-      {/* 1. Top Header Banner */}
-      <div
-        className={`relative overflow-hidden rounded-3xl border p-5 shadow-2xl transition-all ${
-          isEtb
-            ? 'bg-gradient-to-br from-[#071f17] via-[#0b1514] to-[#0c0d12] border-emerald-500/50 shadow-emerald-950/40'
-            : 'bg-gradient-to-br from-[#1c0808] via-[#140b0f] to-[#0c0d12] border-amber-500/50 shadow-red-950/40'
-        }`}
-      >
-        <div className="relative z-10 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-12 h-12 rounded-2xl border flex items-center justify-center shadow-lg ${
-                isEtb
-                  ? 'bg-gradient-to-tr from-emerald-700 to-emerald-500 border-emerald-300/60'
-                  : 'bg-gradient-to-tr from-red-700 via-red-600 to-amber-600 border-amber-400/60 shadow-red-900/50'
-              }`}
-            >
-              <Gift size={24} className="text-amber-200 animate-pulse" />
+      {/* 1. MNG MUSIC ETB VIP Header Banner */}
+      <section className="relative overflow-hidden rounded-3xl border p-5 shadow-[0_18px_40px_rgba(0,0,0,0.65)] bg-gradient-to-br from-[#082018] via-[#0d171a] to-[#0a0d14] border-emerald-500/40">
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-12 rounded-2xl overflow-hidden border shrink-0 bg-[#080a0f] border-emerald-400/50">
+              <img
+                src={MNG_MEDIA.logo}
+                alt="MNG MUSIC"
+                className="w-full h-full object-cover scale-105"
+                referrerPolicy="no-referrer"
+              />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-black text-white tracking-wide">
-                  {isEtb ? 'ETB VIP GRAB' : 'VIP EXCLUSIVE GRAB'}
-                </h2>
-                <span
-                  className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase ${
-                    isEtb
-                      ? 'bg-emerald-900/80 border-emerald-400/60 text-emerald-200'
-                      : 'bg-red-900/80 border-amber-500/60 text-amber-300'
-                  }`}
-                >
-                  {isEtb ? `ETB VIP ${currentVipLevel}` : `VIP ${currentVipLevel}`}
-                </span>
-              </div>
-              <p className="text-xs text-amber-200/80 mt-0.5 font-medium">
-                {isEtb ? 'Independent Ethiopian Birr Daily Yield' : 'Exclusive daily USD member income system'}
+            <div className="min-w-0">
+              <h2 className="font-display text-base font-bold text-[#F7F3EA] tracking-wide truncate">
+                ETB VIP Grab
+              </h2>
+              <p className="text-[11px] text-[#a8b0bf] mt-0.5 truncate">
+                ETB VIP {currentVipLevel} · Daily Compound Yield
               </p>
             </div>
           </div>
-          <div className="text-right">
-            <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider block">Daily Rate</span>
-            <span className={`text-sm font-black ${isEtb ? 'text-emerald-300' : 'text-amber-400'}`}>
+
+          <div className="text-right shrink-0">
+            <span className="text-[10px] text-[#9BA3B4] block">Daily Rate</span>
+            <span className="font-mono tabular-nums text-lg font-bold text-emerald-300">
               {(dailyRate * 100).toFixed(1)}%
             </span>
           </div>
         </div>
 
-        {/* Working Balance Display */}
-        <div className="mt-4 grid grid-cols-2 gap-2 text-left">
-          <div className="p-3 rounded-2xl bg-black/60 border border-neutral-800/80">
-            <span className="text-[10px] font-semibold text-neutral-400 block">
-              Active {currencyUnit} Working Balance
-            </span>
-            <span className={`text-base font-black mt-0.5 block ${isEtb ? 'text-emerald-300' : 'text-amber-300'}`}>
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
+            <span className="text-[10px] text-[#9BA3B4] block">Active ETB Balance</span>
+            <span className="font-mono tabular-nums text-[15px] font-bold mt-1 block truncate text-emerald-300">
               {formatVal(workingBalance)}
             </span>
-            <span className="text-[9px] text-neutral-400 mt-0.5 block">
-              Min. Required: {isEtb ? `${minRequiredBalance.toLocaleString()} ETB` : `$${minRequiredBalance.toFixed(2)} USDT`}
+            <span className="text-[10px] text-[#7e8799] mt-0.5 block">
+              Min: {minRequiredBalance.toLocaleString()} ETB
             </span>
           </div>
-          <div className="p-3 rounded-2xl bg-black/60 border border-neutral-800/80">
-            <span className="text-[10px] font-semibold text-neutral-400 block">Today's {currencyMode} Income</span>
-            <span className={`text-base font-black mt-0.5 block ${todayProfit > 0 ? 'text-green-400' : 'text-neutral-400'}`}>
+
+          <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
+            <span className="text-[10px] text-[#9BA3B4] block">Today's ETB Income</span>
+            <span className={`font-mono tabular-nums text-[15px] font-bold mt-1 block truncate ${todayProfit > 0 ? 'text-emerald-400' : 'text-[#9BA3B4]'}`}>
               {todayProfit > 0 ? `+${formatVal(todayProfit)}` : formatVal(0)}
             </span>
-            <span className="text-[9px] text-neutral-400 mt-0.5 block">
-              Compounded to {currencyUnit} Balance
+            <span className="text-[10px] text-[#7e8799] mt-0.5 block">
+              Est. +{formatVal(estimatedDailyProfit)}
             </span>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Feedback Alert */}
       {feedback && (
         <div
-          className={`p-3.5 rounded-2xl border text-xs flex items-center gap-3 animate-in fade-in duration-200 ${
+          className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${
             feedback.type === 'success'
-              ? isEtb
-                ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
-                : 'bg-red-950/70 border-amber-500/60 text-amber-200 shadow-lg shadow-red-950/50'
-              : 'bg-red-950/80 border-red-500/60 text-red-200 shadow-lg shadow-red-950/50'
+              ? 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+              : 'bg-red-950/60 border-red-500/45 text-red-200'
           }`}
         >
           {feedback.type === 'success' ? (
-            <Sparkles size={20} className="text-amber-400 shrink-0" />
+            <CheckCircle2 size={18} className="text-emerald-400 shrink-0 mt-0.5" />
           ) : (
-            <AlertCircle size={20} className="text-red-400 shrink-0" />
+            <AlertCircle size={18} className="text-red-400 shrink-0 mt-0.5" />
           )}
-          <div className="flex-1">
-            <p className="font-semibold leading-relaxed">{feedback.message}</p>
-          </div>
+          <p className="font-medium leading-relaxed">{feedback.message}</p>
         </div>
       )}
 
-      {/* 2. Interactive Main Grab Core Card */}
-      <div className="relative overflow-hidden rounded-3xl bg-[#121319] border border-neutral-800/90 p-6 text-center shadow-xl">
-        <div className="max-w-xs mx-auto space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-xs font-semibold text-neutral-300">
-            <Clock size={13} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
-            <span>UTC Reset in: <strong className={`font-mono ${isEtb ? 'text-emerald-400' : 'text-amber-400'}`}>{utcCountdown}</strong></span>
+      {/* 2. PREMIUM PROFIT GRAB MEDALLION */}
+      <section className="relative overflow-hidden rounded-3xl mng-card px-5 py-7 text-center shadow-[0_18px_46px_rgba(0,0,0,0.65)]">
+        <div
+          className="absolute inset-x-0 -top-24 h-48 pointer-events-none opacity-35"
+          style={{
+            background: 'radial-gradient(ellipse at center, rgba(16,185,129,0.5), transparent 70%)'
+          }}
+        />
+
+        <div className="relative z-10 max-w-xs mx-auto space-y-5">
+          <div className="inline-flex items-center gap-2 text-xs text-[#9BA3B4]">
+            <Clock size={13} className="text-emerald-400" />
+            <span>UTC Reset in</span>
+            <strong className="font-mono tabular-nums font-bold text-emerald-300">{utcCountdown}</strong>
           </div>
 
-          <div className="py-2 flex flex-col items-center justify-center">
+          <div className="py-3 flex flex-col items-center justify-center">
             {isClaimedToday ? (
-              <div className="relative">
-                <div className="w-36 h-36 rounded-full bg-gradient-to-tr from-red-950 via-neutral-900 to-amber-950/40 border-2 border-amber-500/40 flex flex-col items-center justify-center p-4 text-center shadow-inner">
-                  <CheckCircle2 size={40} className={isEtb ? 'text-emerald-400 mb-1' : 'text-amber-400 mb-1'} />
-                  <span className="text-xs font-black text-white">{currencyMode} Grab Completed</span>
-                  <span className={`text-[10px] font-semibold mt-0.5 ${isEtb ? 'text-emerald-300' : 'text-amber-300'}`}>
-                    +{formatVal(todayProfit || estimatedDailyProfit)}
-                  </span>
+              <div className="flex flex-col items-center">
+                <div className="relative w-44 h-44 rounded-full flex items-center justify-center">
+                  <div className="absolute inset-0 rounded-full border border-emerald-500/35" />
+                  <div className="w-36 h-36 rounded-full border-2 flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#0f2920] to-[#081210] border-emerald-400/55">
+                    <CheckCircle2 size={36} className="text-emerald-400 mb-1.5" />
+                    <span className="font-display text-xs font-bold text-[#F7F3EA]">ETB Completed</span>
+                    <span className="font-mono tabular-nums text-[11px] font-semibold mt-1 text-emerald-300">
+                      +{formatVal(todayProfit || estimatedDailyProfit)}
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-3">
-                  <span className="text-xs text-neutral-400 block font-medium">Daily {currencyMode} Quota: 1/1 Completed</span>
-                  <p className="text-[11px] text-neutral-500 mt-1">
-                    Next {currencyMode} Grab unlocks at 00:00:00 UTC ({utcCountdown})
-                  </p>
-                </div>
+                <p className="text-[11px] text-[#9BA3B4] mt-3">
+                  Daily ETB quota 1/1 finished · Unlocks at 00:00 UTC
+                </p>
               </div>
             ) : (
-              <div className="relative flex flex-col items-center">
-                <button
-                  id="main-grab-action-btn"
-                  onClick={handleStartGrab}
-                  disabled={grabbing || workingBalance < minRequiredBalance}
-                  className={`group relative w-36 h-36 rounded-full flex flex-col items-center justify-center transition-all duration-300 active:scale-95 shadow-2xl ${
-                    workingBalance < minRequiredBalance
-                      ? 'bg-neutral-800/80 border-2 border-neutral-700 opacity-80 cursor-not-allowed text-neutral-400'
-                      : grabbing
-                      ? 'bg-gradient-to-br from-red-800 to-amber-700 border-2 border-amber-400 animate-pulse text-white'
-                      : isEtb
-                      ? 'bg-gradient-to-br from-emerald-700 via-emerald-600 to-amber-500 border-4 border-emerald-300/80 hover:scale-105 text-white cursor-pointer'
-                      : 'bg-gradient-to-br from-[#DC2626] via-[#B91C1C] to-[#E5A93C] border-4 border-amber-400/90 hover:border-amber-300 hover:scale-105 shadow-red-900/60 text-white cursor-pointer'
-                  }`}
-                >
-                  <div className="relative z-10 flex flex-col items-center">
-                    {grabbing ? (
-                      <>
-                        <RefreshCw size={32} className="text-amber-200 animate-spin mb-1" />
-                        <span className="text-xs font-extrabold text-white">GRABBING...</span>
-                        <span className="text-[10px] font-bold text-amber-200">{grabProgress}%</span>
-                      </>
-                    ) : (
-                      <>
-                        <Gift size={36} className="text-amber-200 mb-1 group-hover:scale-110 transition-transform" />
-                        <span className="text-sm font-black tracking-wider text-white">GRAB {currencyMode}</span>
-                        <span className="text-[10px] font-bold text-amber-200/90 mt-0.5">
-                          {(dailyRate * 100).toFixed(1)}% Return
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </button>
+              <div className="flex flex-col items-center">
+                <div className="relative flex items-center justify-center w-52 h-52">
+                  {canGrab && (
+                    <span className="absolute inset-2 rounded-full pointer-events-none mng-ring-breathe bg-emerald-500/15 border border-emerald-400/30" />
+                  )}
+
+                  <svg
+                    viewBox="0 0 200 200"
+                    className={`absolute inset-0 w-full h-full pointer-events-none ${canGrab || grabbing ? 'mng-orbit-slow' : 'opacity-30'}`}
+                    aria-hidden="true"
+                  >
+                    <circle cx="100" cy="100" r="92" fill="none" stroke="#34d399" strokeOpacity="0.35" strokeWidth="1" strokeDasharray="3 7" />
+                    <circle cx="100" cy="100" r="83" fill="none" stroke="#d8b268" strokeOpacity="0.28" strokeWidth="1.5" strokeDasharray="48 160" strokeLinecap="round" />
+                  </svg>
+
+                  <button
+                    id="main-grab-action-btn"
+                    type="button"
+                    onClick={handleStartGrab}
+                    disabled={grabbing || workingBalance < minRequiredBalance}
+                    className={`group relative w-40 h-40 rounded-full p-[3px] transition-transform duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0D395] ${
+                      workingBalance < minRequiredBalance
+                        ? 'bg-[#2a2f3d] opacity-75 cursor-not-allowed'
+                        : grabbing
+                        ? 'bg-gradient-to-br from-emerald-300 via-emerald-500 to-teal-700 cursor-wait scale-[0.98]'
+                        : 'bg-gradient-to-br from-[#F0D395] via-emerald-500 to-emerald-800 shadow-[0_18px_42px_rgba(16,185,129,0.35)] hover:scale-[1.04] active:scale-[0.96] cursor-pointer'
+                    }`}
+                  >
+                    <div
+                      className={`relative w-full h-full rounded-full overflow-hidden flex flex-col items-center justify-center px-3 ${
+                        workingBalance < minRequiredBalance
+                          ? 'bg-[#121620] text-[#7e8799]'
+                          : 'bg-[radial-gradient(circle_at_30%_25%,#144d3b_0%,#0b261e_55%,#061310_100%)] text-white'
+                      }`}
+                    >
+                      <span className="absolute inset-2.5 rounded-full border border-white/[0.08] pointer-events-none" aria-hidden="true" />
+                      <span className="absolute inset-5 rounded-full border border-white/[0.05] pointer-events-none" aria-hidden="true" />
+
+                      <div className="relative z-10 flex flex-col items-center">
+                        {grabbing ? (
+                          <>
+                            <RefreshCw size={28} className="text-emerald-300 animate-spin mb-1.5" />
+                            <span className="font-display text-xs font-bold tracking-[0.08em] text-[#F7F3EA]">Processing</span>
+                            <span className="font-mono tabular-nums text-[11px] font-bold mt-0.5 text-emerald-300">{grabProgress}%</span>
+                          </>
+                        ) : (
+                          <>
+                            <Crown
+                              size={28}
+                              strokeWidth={2}
+                              className={`mb-1.5 transition-transform duration-200 group-hover:scale-110 ${
+                                workingBalance < minRequiredBalance ? 'text-[#6c7587]' : 'text-[#F0D395]'
+                              }`}
+                            />
+                            <span className="font-display text-[15px] font-extrabold tracking-[0.06em] leading-none">
+                              GRAB ETB
+                            </span>
+                            <span
+                              className={`font-mono tabular-nums text-[11px] font-semibold mt-1.5 ${
+                                workingBalance < minRequiredBalance ? 'text-[#6c7587]' : 'text-emerald-300'
+                              }`}
+                            >
+                              {(dailyRate * 100).toFixed(1)}% Daily
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                </div>
 
                 {grabbing && grabStatusText && (
-                  <p className="mt-3 text-xs text-amber-300 font-semibold animate-pulse">
-                    {grabStatusText}
-                  </p>
+                  <p className="mt-2 text-xs font-medium text-emerald-300">{grabStatusText}</p>
                 )}
 
                 {workingBalance < minRequiredBalance && (
-                  <div className="mt-3 space-y-2">
-                    <p className="text-xs text-red-400 font-semibold leading-snug">
-                      {currencyUnit} balance ({formatVal(workingBalance)}) is below the{' '}
-                      {isEtb ? `${minRequiredBalance.toLocaleString()} ETB` : `$${minRequiredBalance.toFixed(2)} USDT`} minimum requirement.
+                  <div className="mt-3 space-y-2.5">
+                    <p className="text-xs text-[#d6b2b2] font-medium leading-snug">
+                      Balance ({formatVal(workingBalance)}) is below the {minRequiredBalance.toLocaleString()} ETB minimum.
                     </p>
                     <button
+                      type="button"
                       onClick={() => onNavigateTab('finance')}
-                      className={`px-4 py-1.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-1.5 mx-auto ${
-                        isEtb
-                          ? 'bg-gradient-to-r from-emerald-700 to-emerald-600'
-                          : 'bg-gradient-to-r from-red-700 to-red-600'
-                      }`}
+                      className="px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 mx-auto shadow-md active:scale-95 transition-transform bg-emerald-600 text-white"
                     >
-                      <Wallet size={13} />
-                      {isEtb ? 'Deposit ETB (CBE)' : 'Recharge USDT'}
+                      <Wallet size={14} />
+                      <span>Deposit ETB (CBE)</span>
                     </button>
                   </div>
                 )}
@@ -375,111 +336,82 @@ export const GrabView: React.FC<GrabViewProps> = ({
             )}
           </div>
 
-          <p className="text-[11px] text-neutral-400 leading-relaxed">
-            Profit is calculated strictly on your active <strong>{currencyUnit}</strong> balance according to your{' '}
-            {isEtb ? 'ETB VIP' : 'USD VIP'} rate and compounds daily in <strong>{currencyUnit}</strong> only.
+          <p className="text-[11px] text-[#9BA3B4] leading-relaxed">
+            Profit is calculated strictly on your <strong className="text-[#F7F3EA]">ETB</strong> balance at your ETB VIP rate and compounds daily in <strong className="text-[#F7F3EA]">ETB</strong>.
           </p>
         </div>
-      </div>
+      </section>
 
-      {/* 3. VIP Earning Tiers Table */}
-      <div className="rounded-3xl bg-[#121319] border border-neutral-800/90 p-4 space-y-3">
+      {/* 3. ETB VIP Earning Tiers Table */}
+      <section className="rounded-3xl mng-card p-4 space-y-3">
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
-            <Award size={16} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-white">
-              {isEtb ? 'ETB VIP Package Ranges' : 'USD VIP Daily Rate Rules'}
-            </h3>
+            <Award size={16} className="text-emerald-400" />
+            <h3 className="font-display text-sm font-bold text-[#F7F3EA]">ETB VIP Package Ranges</h3>
           </div>
-          <span className="text-[10px] text-neutral-400 font-semibold">Daily Compounding</span>
+          <span className="text-[10px] text-[#9BA3B4]">Daily Compounding</span>
         </div>
 
         <div className="space-y-2">
           {activeTierList.map((tier, idx) => {
             const isCurrent = tier.level === currentVipLevel;
-            const rangeStr = isEtb
-              ? idx < activeTierList.length - 1
+            const rangeStr =
+              idx < activeTierList.length - 1
                 ? `${tier.minBalance.toLocaleString()} – ${(tier.maxBalance - 1).toLocaleString()} ETB`
-                : `${tier.minBalance.toLocaleString()} – ${tier.maxBalance.toLocaleString()} ETB`
-              : `$${tier.minBalance.toLocaleString()} – $${tier.maxBalance.toLocaleString()} USDT`;
+                : `${tier.minBalance.toLocaleString()} – ${tier.maxBalance.toLocaleString()} ETB`;
 
             return (
               <div
                 key={tier.level}
-                className={`p-3 rounded-2xl flex items-center justify-between transition-all ${
+                className={`p-3 rounded-2xl flex items-center justify-between border transition-colors ${
                   isCurrent
-                    ? isEtb
-                      ? 'bg-gradient-to-r from-emerald-950/60 to-[#111816] border border-emerald-500/60 shadow-md'
-                      : 'bg-gradient-to-r from-red-950/60 to-[#181116] border border-amber-500/60 shadow-md shadow-red-950/30'
-                    : 'bg-neutral-900/60 border border-neutral-800/60'
+                    ? 'bg-[#0b231b] border-emerald-500/50'
+                    : 'bg-[#0c0f17] border-white/[0.06]'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
                   <span
-                    className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${
-                      isCurrent
-                        ? isEtb
-                          ? 'bg-emerald-600 text-white border border-emerald-300'
-                          : 'bg-gradient-to-tr from-red-600 to-amber-600 text-white border border-amber-400'
-                        : 'bg-neutral-800 text-neutral-300'
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center font-mono text-xs font-bold shrink-0 ${
+                      isCurrent ? 'bg-emerald-600 text-white' : 'bg-[#161b29] text-[#9BA3B4]'
                     }`}
                   >
                     {tier.level}
                   </span>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-white">{tier.name}</span>
-                      {isCurrent && (
-                        <span
-                          className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase border ${
-                            isEtb
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                              : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          }`}
-                        >
-                          Current Tier
-                        </span>
-                      )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-[#F7F3EA]">{tier.name}</span>
+                      {isCurrent && <span className="text-[10px] font-semibold text-emerald-300">· Active</span>}
                     </div>
-                    <span className="text-[10px] text-neutral-400 block mt-0.5">
-                      {rangeStr} • {tier.minDirectMembers > 0 ? `${tier.minDirectMembers} valid direct` : 'Automatic by ETB balance'}
+                    <span className="text-[10px] text-[#9BA3B4] block mt-0.5 truncate">
+                      {rangeStr} · {tier.minDirectMembers > 0 ? `${tier.minDirectMembers} valid direct` : 'Auto by balance'}
                     </span>
                   </div>
                 </div>
-                <div className="text-right">
-                  <span className={`text-sm font-black ${isCurrent ? (isEtb ? 'text-emerald-300' : 'text-amber-400') : 'text-neutral-300'}`}>
+                <div className="text-right shrink-0 pl-2">
+                  <span className={`font-mono tabular-nums text-sm font-bold ${isCurrent ? 'text-emerald-300' : 'text-[#d6dce6]'}`}>
                     {(tier.dailyRate * 100).toFixed(1)}%
                   </span>
-                  <span className="text-[9px] text-neutral-500 block">Daily</span>
+                  <span className="text-[10px] text-[#7e8799] block">Daily</span>
                 </div>
               </div>
             );
           })}
         </div>
-      </div>
+      </section>
 
       {/* 4. Platform Rules */}
-      <div className="rounded-3xl bg-[#121319] border border-neutral-800/90 p-4 space-y-2.5 text-xs text-neutral-300">
-        <div className="flex items-center gap-2 text-white font-bold pb-1 border-b border-neutral-800">
-          <Shield size={15} className={isEtb ? 'text-emerald-400' : 'text-amber-400'} />
-          <span>{isEtb ? 'Ethiopian Birr (ETB) VIP Grab Rules' : 'USD/USDT VIP Grab System Rules'}</span>
+      <section className="rounded-3xl mng-card p-4 space-y-2.5 text-xs text-[#c9d0dc]">
+        <div className="flex items-center gap-2 text-[#F7F3EA] font-bold pb-2 border-b border-white/[0.07]">
+          <Shield size={15} className="text-emerald-400" />
+          <span className="font-display">Ethiopian Birr (ETB) VIP Grab Rules</span>
         </div>
-        {isEtb ? (
-          <ul className="space-y-1.5 text-[11px] text-neutral-400 leading-relaxed list-disc list-inside">
-            <li><strong className="text-neutral-200">Strict ETB Isolation:</strong> ETB investments earn daily compound profit strictly in ETB and never mix with USD.</li>
-            <li><strong className="text-neutral-200">Non-Overlapping ETB VIP Boundaries:</strong> VIP 1 (2k–99.9k), VIP 2 (100k–249.9k), VIP 3 (250k–499.9k), VIP 4 (500k–1.99M), VIP 5 (2M–5M ETB).</li>
-            <li><strong className="text-neutral-200">Daily Cycle:</strong> 1 ETB Grab available per UTC day (resets 00:00:00 UTC).</li>
-            <li><strong className="text-neutral-200">Team Commission:</strong> ETB Team rebates (16% Tier A, 8% Tier B, 4% Tier C) credit directly in ETB.</li>
-          </ul>
-        ) : (
-          <ul className="space-y-1.5 text-[11px] text-neutral-400 leading-relaxed list-disc list-inside">
-            <li><strong className="text-neutral-200">Exclusive Income:</strong> Grab is the ONLY source of daily VIP compound income.</li>
-            <li><strong className="text-neutral-200">Crypto Operations:</strong> USD deposits and withdrawals operate exclusively via USDT (TRC20 / BEP20).</li>
-            <li><strong className="text-neutral-200">VIP Thresholds:</strong> VIP 1 starts at $10 USDT (1.9% daily). Higher tiers require qualifying balance and valid direct members.</li>
-            <li><strong className="text-neutral-200">Daily Cycle:</strong> 1 USD Grab task available per UTC day (resets 00:00:00 UTC).</li>
-          </ul>
-        )}
-      </div>
+        <ul className="space-y-1.5 text-[11px] text-[#9BA3B4] leading-relaxed list-disc list-inside">
+          <li><strong className="text-[#F7F3EA]">ETB Exclusive System:</strong> All balances, deposits, daily profits, commissions, and withdrawals operate in Ethiopian Birr (ETB).</li>
+          <li><strong className="text-[#F7F3EA]">Non-Overlapping ETB VIP Boundaries:</strong> VIP 1 (2k–99.9k), VIP 2 (100k–249.9k), VIP 3 (250k–499.9k), VIP 4 (500k–1.99M), VIP 5 (2M–5M ETB).</li>
+          <li><strong className="text-[#F7F3EA]">Daily Cycle:</strong> 1 ETB Grab available per UTC day (resets 00:00:00 UTC).</li>
+          <li><strong className="text-[#F7F3EA]">Team Task Commission:</strong> Level A (16%), Level B (8%), Level C (4%) credit automatically in ETB on completed tasks.</li>
+        </ul>
+      </section>
     </div>
   );
 };

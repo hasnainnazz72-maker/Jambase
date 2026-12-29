@@ -160,7 +160,7 @@ export const DEFAULT_CURRENCY_CONFIG: PlatformCurrencyConfig = {
   etbMinDeposit: 2000,
   etbMinWithdrawal: 500,
   etbWithdrawalFeeRate: 0.05,
-  etbCryptoWithdrawEnabled: true,
+  etbCryptoWithdrawEnabled: false,
   etbToUsdRate: 125,
   usdMinDeposit: 10,
   usdMinWithdrawal: 6,
@@ -438,9 +438,9 @@ export const INITIAL_TICKETS: Ticket[] = [
 export const INITIAL_TASKS: TaskItem[] = [
   {
     id: 'task-invite-5',
-    title: 'Invite 5 valid members',
-    description: 'Invite 5 valid members (≥$30 USDT) to claim $15.00 USDT reward',
-    rewardAmount: 15.0,
+    title: 'Invite 5 Verified Direct Members',
+    description: 'Invite 5 unique verified direct members to claim 2,000 ETB directly to your ETB wallet.',
+    rewardAmount: 2000,
     rewardType: 'balance',
     progress: 0,
     maxProgress: 5,
@@ -451,9 +451,9 @@ export const INITIAL_TASKS: TaskItem[] = [
   },
   {
     id: 'task-invite-10',
-    title: 'Invite 10 valid members',
-    description: 'Invite 10 valid members (≥$30 USDT) to claim $50.00 USDT reward',
-    rewardAmount: 50.0,
+    title: 'Invite 10 Verified Direct Members',
+    description: 'Invite 10 unique verified direct members to claim 5,000 ETB directly to your ETB wallet.',
+    rewardAmount: 5000,
     rewardType: 'balance',
     progress: 0,
     maxProgress: 10,
@@ -464,9 +464,9 @@ export const INITIAL_TASKS: TaskItem[] = [
   },
   {
     id: 'task-invite-20',
-    title: 'Invite 20 valid members',
-    description: 'Invite 20 valid members (≥$30 USDT) to claim $120.00 USDT reward',
-    rewardAmount: 120.0,
+    title: 'Invite 20 Verified Direct Members',
+    description: 'Invite 20 unique verified direct members to claim 20,000 ETB directly to your ETB wallet.',
+    rewardAmount: 20000,
     rewardType: 'balance',
     progress: 0,
     maxProgress: 20,
@@ -477,25 +477,12 @@ export const INITIAL_TASKS: TaskItem[] = [
   },
   {
     id: 'task-invite-50',
-    title: 'Invite 50 valid members',
-    description: 'Invite 50 valid members (≥$30 USDT) to claim $300.00 USDT reward',
-    rewardAmount: 300.0,
+    title: 'Invite 50 Verified Direct Members',
+    description: 'Invite 50 unique verified direct members to claim 50,000 ETB directly to your ETB wallet.',
+    rewardAmount: 50000,
     rewardType: 'balance',
     progress: 0,
     maxProgress: 50,
-    isCompleted: false,
-    isClaimed: false,
-    icon: 'Users',
-    category: 'growth'
-  },
-  {
-    id: 'task-invite-100',
-    title: 'Invite 100 valid members',
-    description: 'Invite 100 valid members (≥$30 USDT) to claim $1,000.00 USDT reward',
-    rewardAmount: 1000.0,
-    rewardType: 'balance',
-    progress: 0,
-    maxProgress: 100,
     isCompleted: false,
     isClaimed: false,
     icon: 'Users',
@@ -506,30 +493,30 @@ export const INITIAL_TASKS: TaskItem[] = [
 export const INITIAL_NOTICES: PlatformNotice[] = [
   {
     id: 'n-1',
-    title: 'Official USDT TRC20 and BEP20 Payment Channels Active',
-    content: 'Members can recharge and withdraw securely using USDT on Tron (TRC20) and BNB Smart Chain (BEP20). Fast on-chain transaction verification and manual Admin safety checks.',
-    date: '2026-08-28',
+    title: 'Official MNG MUSIC Ethiopian Birr (ETB) Banking Channel Active',
+    content: 'Members can deposit securely in ETB via Commercial Bank of Ethiopia (CBE) Account 1000707299577 (Riyad Adam) and withdraw directly to verified Ethiopian local banks.',
+    date: '2026-08-29',
     type: 'reward'
   },
   {
     id: 'n-2',
-    title: 'USD VIP Structure & Daily Multi-Tier Commissions Active',
-    content: 'VIP 1 ($10–$499 @ 1.9%) up to VIP 6 ($50,000–$500,000 @ 6.0%). Earn 16% (Level 1), 8% (Level 2), and 4% (Level 3) subordinate dividends in USDT in real time.',
-    date: '2026-08-27',
+    title: 'ETB VIP Structure & 3-Level Task Commissions Active',
+    content: 'VIP 1 (2,000–99,999.99 ETB @ 2.0%) up to VIP 5 (2,000,000–5,000,000 ETB @ 5.0%). Earn automatic ETB Task Commissions: Level A (16%), Level B (8%), and Level C (4%).',
+    date: '2026-08-28',
     type: 'upgrade'
   },
   {
     id: 'n-3',
-    title: 'System Notice: 24-Hour Daily Income Engine Executes at 00:00 UTC',
-    content: 'Minimum balance required for daily yield is $10.00 USDT (USD VIP 1) or 2,000 ETB (ETB VIP 1). Both USD and ETB accounts operate completely independently.',
-    date: '2026-08-26',
-    type: 'system'
+    title: 'Direct Referral Milestone Rewards Now Live in ETB',
+    content: 'Invite unique verified direct members to unlock one-time ETB rewards: 5 members (2,000 ETB), 10 members (5,000 ETB), 20 members (20,000 ETB), and 50 members (50,000 ETB).',
+    date: '2026-08-27',
+    type: 'reward'
   },
   {
     id: 'n-4',
-    title: 'Ethiopian Birr (ETB) Local Bank Deposit & VIP Tiers Live',
-    content: 'Ethiopian members can deposit in ETB via Commercial Bank of Ethiopia (CBE) Account 1000707299577 (Riyad Adam) and earn 2.0% to 5.0% daily ETB compound yield across VIP 1–5.',
-    date: '2026-08-29',
-    type: 'reward'
+    title: 'System Notice: 24-Hour Daily Yield Engine Executes at 00:00 UTC',
+    content: 'Minimum balance required for daily ETB yield is 2,000 ETB (ETB VIP 1). All balances, profits, deposits, withdrawals, and rewards operate exclusively in Ethiopian Birr (ETB).',
+    date: '2026-08-26',
+    type: 'system'
   }
 ];

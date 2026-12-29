@@ -19,7 +19,8 @@ import {
   AuditLogEntry,
   CurrencyCode,
   PlatformCurrencyConfig,
-  TaskCommissionRecord
+  TaskCommissionRecord,
+  TasksDashboardResponse
 } from '../types';
 
 export interface IncomeWalletSnapshot {
@@ -65,8 +66,8 @@ export interface IncomeResponse {
     incomePauseReason?: string;
   };
   wallets?: {
-    USD: IncomeWalletSnapshot;
     ETB: IncomeWalletSnapshot;
+    USD?: IncomeWalletSnapshot;
   };
 }
 
@@ -108,14 +109,14 @@ export interface TeamResponse {
     tier3: number;
   };
   taskCommissionSummary?: {
-    USD: {
+    ETB: {
       total: number;
       today: number;
       levelA: number;
       levelB: number;
       levelC: number;
     };
-    ETB: {
+    USD?: {
       total: number;
       today: number;
       levelA: number;
@@ -194,7 +195,14 @@ export const setMemberToken = (token: string) => {
   }
 };
 
-export const getMemberToken = () => memberAuthToken;
+export const getMemberToken = () => {
+  if (!memberAuthToken && typeof window !== 'undefined') {
+    try {
+      memberAuthToken = localStorage.getItem('jambase_member_token') || '';
+    } catch {}
+  }
+  return memberAuthToken;
+};
 
 export const setMemberUserId = (userId: string) => {
   memberUserId = userId;
@@ -207,7 +215,14 @@ export const setMemberUserId = (userId: string) => {
   }
 };
 
-export const getMemberUserId = () => memberUserId;
+export const getMemberUserId = () => {
+  if (!memberUserId && typeof window !== 'undefined') {
+    try {
+      memberUserId = localStorage.getItem('jambase_member_user_id') || '';
+    } catch {}
+  }
+  return memberUserId;
+};
 
 /**
  * Persists an authenticated user session to localStorage.
@@ -358,7 +373,16 @@ export const api = {
     const res = await fetch('/api/user', {
       headers: getUserHeaders()
     });
-    if (!res.ok) throw new Error('Failed to fetch user');
+    if (!res.ok) {
+      let message = `Failed to fetch user (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data?.error) message = data.error;
+      } catch {}
+      const err: any = new Error(message);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   },
 
@@ -443,7 +467,7 @@ export const api = {
     const res = await fetch('/api/income/claim-daily-vip', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ currency: currency || 'USD' })
+      body: JSON.stringify({ currency: currency || 'ETB' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily profit');
@@ -454,18 +478,18 @@ export const api = {
     const res = await fetch('/api/grab', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ currency: currency || 'USD' })
+      body: JSON.stringify({ currency: currency || 'ETB' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to execute Grab');
     return data;
   },
 
-  async switchCurrency(currency: CurrencyCode | string): Promise<{ success: boolean; activeCurrency: CurrencyCode | string; user: User }> {
+  async switchCurrency(_currency?: CurrencyCode | string): Promise<{ success: boolean; activeCurrency: CurrencyCode; user: User }> {
     const res = await fetch('/api/user/currency', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ currency })
+      body: JSON.stringify({ currency: 'ETB' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to switch currency');
@@ -476,7 +500,7 @@ export const api = {
     const res = await fetch('/api/grab', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ currency: currency || 'USD' })
+      body: JSON.stringify({ currency: currency || 'ETB' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily VIP income');
@@ -487,7 +511,7 @@ export const api = {
     const res = await fetch('/api/income/claim-daily-vip', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ currency: currency || 'USD' })
+      body: JSON.stringify({ currency: currency || 'ETB' })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to claim daily profit');
@@ -632,7 +656,15 @@ export const api = {
     return res.json();
   },
 
-  async claimTask(taskId: string): Promise<{ success: boolean; message: string; task: TaskItem; user: User }> {
+  async getTasksDashboard(): Promise<TasksDashboardResponse> {
+    const res = await fetch('/api/tasks/dashboard', {
+      headers: getUserHeaders()
+    });
+    if (!res.ok) throw new Error('Failed to fetch referral reward dashboard');
+    return res.json();
+  },
+
+  async claimTask(taskId: string): Promise<{ success: boolean; message: string; task: TaskItem; user: User; rewardAmount?: number; currency?: CurrencyCode }> {
     const res = await fetch('/api/tasks/claim', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),

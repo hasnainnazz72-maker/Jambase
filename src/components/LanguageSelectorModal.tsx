@@ -20,16 +20,16 @@ export const LanguageSelectorModal: React.FC<LanguageSelectorModalProps> = ({ is
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-sm rounded-3xl bg-[#160c0e] border border-[#3d181c] overflow-hidden shadow-2xl text-white flex flex-col max-h-[85vh]">
+      <div className="w-full max-w-sm rounded-3xl bg-[#0c0f16] border border-white/10 overflow-hidden shadow-2xl text-white flex flex-col max-h-[85vh]">
         {/* Modal Header */}
-        <div className="p-4 bg-gradient-to-r from-[#2a0e11] via-[#1a0c0f] to-[#2a0e11] border-b border-[#3d181c] flex items-center justify-between">
+        <div className="p-4 bg-gradient-to-r from-[#161a26] via-[#0f131c] to-[#161a26] border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-[#DC2626]/20 text-[#E5A93C] flex items-center justify-center">
+            <span className="w-8 h-8 rounded-xl bg-[#d8b268]/20 text-[#d8b268] flex items-center justify-center">
               <Globe size={18} />
             </span>
             <div>
               <h3 className="text-sm font-black text-white">{t('header.language', 'Select Language')}</h3>
-              <p className="text-[11px] text-[#E5A93C]">International language options</p>
+              <p className="text-[11px] text-[#d8b268]">International language options</p>
             </div>
           </div>
           <button
@@ -50,7 +50,7 @@ export const LanguageSelectorModal: React.FC<LanguageSelectorModalProps> = ({ is
                 onClick={() => handleSelect(lang.code)}
                 className={`w-full p-3 rounded-2xl flex items-center justify-between border transition-all ${
                   isSelected
-                    ? 'bg-[#DC2626]/20 border-[#DC2626] text-[#E5A93C]'
+                    ? 'bg-[#d8b268]/20 border-[#d8b268] text-[#d8b268]'
                     : 'bg-neutral-900/60 border-neutral-800/80 text-neutral-300 hover:bg-neutral-800 hover:text-white'
                 }`}
               >
@@ -63,7 +63,7 @@ export const LanguageSelectorModal: React.FC<LanguageSelectorModalProps> = ({ is
                 </div>
 
                 {isSelected && (
-                  <span className="w-6 h-6 rounded-full bg-gradient-to-r from-[#DC2626] to-[#EF4444] text-[#FDE047] flex items-center justify-center">
+                  <span className="w-6 h-6 rounded-full mng-gold-surface flex items-center justify-center">
                     <Check size={14} strokeWidth={3} />
                   </span>
                 )}

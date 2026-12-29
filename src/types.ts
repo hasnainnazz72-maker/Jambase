@@ -1,13 +1,13 @@
 export type TabType = 'home' | 'task' | 'grab' | 'finance' | 'mine';
 
-export type CurrencyCode = 'USD' | 'ETB';
+export type CurrencyCode = 'ETB';
 
 export interface PlatformCurrencyConfig {
   etbMinDeposit: number;
   etbMinWithdrawal: number;
   etbWithdrawalFeeRate: number;
   etbCryptoWithdrawEnabled: boolean;
-  etbToUsdRate: number; // Explicit Admin-configured rate used ONLY when ETB crypto payout is enabled
+  etbToUsdRate: number;
   usdMinDeposit: number;
   usdMinWithdrawal: number;
   usdWithdrawalFeeRate: number;
@@ -21,7 +21,7 @@ export interface VIPTier {
   minBalance: number;
   maxBalance: number;
   minDirectMembers: number;
-  dailyRate: number; // e.g. 0.019 for 1.9%
+  dailyRate: number; // e.g. 0.02 for 2.0%
   description: string;
   color: string;
   badge: string;
@@ -401,6 +401,36 @@ export interface TaskItem {
   isClaimed: boolean;
   icon: string;
   category: 'daily' | 'growth' | 'vip';
+  currency?: CurrencyCode;
+  status?: 'pending' | 'completed' | 'claimed';
+  remainingMembers?: number;
+}
+
+export interface TaskReferralSummary {
+  totalDirectReferrals: number;
+  verifiedDirectReferrals: number;
+  pendingDirectReferrals: number;
+  currentMilestoneTarget: number;
+  currentMilestoneReward: number;
+  currentProgressPercent: number;
+  nextMilestoneTarget: number | null;
+  nextMilestoneReward: number | null;
+  remainingMembersForNextReward: number;
+  availableRewardsEtb: number;
+  claimedRewardsEtb: number;
+  totalPossibleRewardsEtb: number;
+  completedMilestonesCount: number;
+  claimedMilestonesCount: number;
+  totalMilestonesCount: number;
+  currency: 'ETB';
+}
+
+export interface TasksDashboardResponse {
+  success: boolean;
+  currency: 'ETB';
+  tasks: TaskItem[];
+  summary: TaskReferralSummary;
+  user?: User;
 }
 
 export interface ReferralMember {

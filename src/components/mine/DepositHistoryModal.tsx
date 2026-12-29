@@ -8,7 +8,7 @@ import {
   Copy,
   Check
 } from 'lucide-react';
-import { DepositRequest, CurrencyCode } from '../../types';
+import { DepositRequest } from '../../types';
 
 interface DepositHistoryModalProps {
   isOpen: boolean;
@@ -22,7 +22,6 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
   deposits
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [currencyFilter, setCurrencyFilter] = useState<'ALL' | CurrencyCode>('ALL');
 
   if (!isOpen) return null;
 
@@ -32,9 +31,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const filtered = (deposits || []).filter(d =>
-    currencyFilter === 'ALL' ? true : (d.currency || 'USD').toUpperCase() === currencyFilter
-  );
+  const filtered = (deposits || []).filter((d) => (d.currency || 'ETB').toUpperCase() === 'ETB');
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -42,15 +39,14 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
         id="deposit-history-modal"
         className="w-full max-w-lg bg-[#0f1015] border border-neutral-800 rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom duration-200"
       >
-        {/* Header */}
         <div className="px-5 py-4 border-b border-neutral-800/80 flex items-center justify-between bg-neutral-900/50">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#DC2626]/20 to-[#B91C1C]/10 border border-[#DC2626]/40 text-[#FDE047] flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 flex items-center justify-center font-bold">
               <ArrowDownLeft size={16} />
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">Deposit History</h2>
-              <p className="text-[10px] text-neutral-400">USD (USDT) & ETB (CBE) Deposit Records</p>
+              <p className="text-[10px] text-neutral-400">Ethiopian Birr (CBE) Deposit Records</p>
             </div>
           </div>
           <button
@@ -61,33 +57,13 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
           </button>
         </div>
 
-        {/* Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-900 rounded-xl border border-neutral-800 text-[11px] font-bold">
-            {(['ALL', 'USD', 'ETB'] as const).map(c => (
-              <button
-                key={c}
-                onClick={() => setCurrencyFilter(c)}
-                className={`py-1 rounded-lg transition-colors ${
-                  currencyFilter === c
-                    ? c === 'ETB'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-[#DC2626] text-white'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                {c === 'ALL' ? 'All Deposits' : c}
-              </button>
-            ))}
-          </div>
-
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-xs text-neutral-500 bg-neutral-900/40 rounded-2xl border border-neutral-800">
-              No deposit records found.
+              No ETB deposit records found.
             </div>
           ) : (
             filtered.map((dep) => {
-              const isEtb = (dep.currency || 'USD').toUpperCase() === 'ETB';
               const isPending = dep.status === 'Pending';
               const isRejected = dep.status === 'Rejected';
               const amtFormatted = dep.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -95,17 +71,15 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
               return (
                 <div
                   key={dep.id}
-                  className={`p-4 rounded-2xl bg-[#14161f] border space-y-2 text-xs ${
-                    isEtb ? 'border-emerald-500/30' : 'border-neutral-800'
-                  }`}
+                  className="p-4 rounded-2xl bg-[#14161f] border border-emerald-500/30 space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`font-extrabold text-sm font-mono ${isEtb ? 'text-emerald-400' : 'text-[#E5A93C]'}`}>
-                        +{!isEtb && '$'}{amtFormatted} {isEtb ? 'ETB' : 'USDT'}
+                      <span className="font-extrabold text-sm font-mono text-emerald-400">
+                        +{amtFormatted} ETB
                       </span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300">
-                        {dep.bankName || dep.network || (isEtb ? 'CBE' : 'USDT')}
+                        {dep.bankName || 'CBE'}
                       </span>
                     </div>
                     <span
@@ -114,7 +88,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
                           ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
                           : isRejected
                           ? 'bg-red-500/15 text-red-400 border border-red-500/30'
-                          : 'bg-[#DC2626]/15 text-[#FDE047] border border-[#DC2626]/30'
+                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                       }`}
                     >
                       {isPending ? <Clock size={10} /> : isRejected ? <XCircle size={10} /> : <CheckCircle2 size={10} />}
@@ -122,17 +96,17 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
                     </span>
                   </div>
 
-                  {(dep.referenceNumber || dep.txHash) && (
+                  {dep.referenceNumber && (
                     <div className="p-2 rounded-xl bg-black/60 border border-neutral-800/80 flex items-center justify-between text-[10px] font-mono text-neutral-400">
                       <span className="truncate max-w-[240px]">
-                        Ref: {dep.referenceNumber || dep.txHash}
+                        Ref: {dep.referenceNumber}
                         {dep.depositDate ? ` • Date: ${dep.depositDate}` : ''}
                       </span>
                       <button
-                        onClick={() => handleCopy((dep.referenceNumber || dep.txHash)!, dep.id)}
+                        onClick={() => handleCopy(dep.referenceNumber!, dep.id)}
                         className="text-neutral-400 hover:text-white shrink-0 ml-1"
                       >
-                        {copiedId === dep.id ? <Check size={11} className="text-[#E5A93C]" /> : <Copy size={11} />}
+                        {copiedId === dep.id ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
                       </button>
                     </div>
                   )}

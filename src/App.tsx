@@ -23,7 +23,6 @@ import {
   PlatformNotice,
   TicketPurchase,
   TaskItem,
-  CurrencyCode,
   PlatformCurrencyConfig
 } from './types';
 import {
@@ -35,7 +34,7 @@ import {
   setMemberSession,
   clearMemberSession
 } from './services/api';
-import { VIP_TIERS, ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from './data/seedData';
+import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from './data/seedData';
 
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
@@ -61,7 +60,6 @@ export default function App() {
   const [artists, setArtists] = useState<Artist[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [notices, setNotices] = useState<PlatformNotice[]>([]);
-  const [vipTiers, setVipTiers] = useState<VIPTier[]>(VIP_TIERS);
   const [etbVipTiers, setEtbVipTiers] = useState<VIPTier[]>(ETB_VIP_TIERS);
   const [currencyConfig, setCurrencyConfig] = useState<PlatformCurrencyConfig>(DEFAULT_CURRENCY_CONFIG);
   const [purchases, setPurchases] = useState<TicketPurchase[]>([]);
@@ -80,13 +78,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Authentication & Referral Flow state
-  const [showAuthModal, setShowAuthModal] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return true;
-    const path = window.location.pathname.toLowerCase();
-    const hash = window.location.hash.toLowerCase();
-    if (path.startsWith('/admin') || hash.startsWith('#/admin') || hash === '#admin') return false;
-    return !hasActiveMemberSession();
-  });
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('register');
   const [lockedReferralCode, setLockedReferralCode] = useState<string>('');
   const [isReferralLocked, setIsReferralLocked] = useState<boolean>(false);
@@ -154,13 +146,14 @@ export default function App() {
       return;
     }
 
-    // MANDATORY REGISTRATION: Every new visitor MUST register first (or sign in if already registered)
+    // Show auth overlay automatically only on explicit /login, /register, or referral invite links
     if (isExplicitLogin) {
       setAuthModalMode('login');
-    } else {
+      setShowAuthModal(true);
+    } else if (isExplicitRegister || refParam) {
       setAuthModalMode('register');
+      setShowAuthModal(true);
     }
-    setShowAuthModal(true);
   }, []);
 
   // Sync URL route changes and referral detection
@@ -195,96 +188,106 @@ export default function App() {
     setShowAuthModal(true);
   };
 
-  // Primary data fetcher for public member site
-  const loadAllData = useCallback(async () => {
-    if (!hasActiveMemberSession()) {
-      setUser(null);
+  const handleNavigateTab = useCallback((tab: TabType) => {
+    if (tab !== 'home' && !hasActiveMemberSession()) {
+      setAuthModalMode('login');
       setShowAuthModal(true);
       return;
     }
+    setCurrentTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
+  // Primary data fetcher for public showcase + authenticated member data
+  const loadAllData = useCallback(async () => {
     try {
-      const userData = await api.getUser();
-      if (!userData || !userData.id) {
-        clearMemberSession();
-        setUser(null);
-        setAuthModalMode('login');
-        setShowAuthModal(true);
-        return;
-      }
-
-      const activeCur: CurrencyCode = userData.activeCurrency === 'ETB' ? 'ETB' : 'USD';
-
+      // 1. Always load public showcase content (banners, notices, VIP concert tickets, artists, categories)
       const [
         ticketsData,
         artistsData,
         categoriesData,
         noticesData,
         tiersData,
-        currencyCfgRes,
+        currencyCfgRes
+      ] = await Promise.all([
+        api.getTickets().catch(() => []),
+        api.getArtists().catch(() => []),
+        api.getCategories().catch(() => []),
+        api.getNotices().catch(() => []),
+        api.getVIPTiers('ETB').catch(() => ETB_VIP_TIERS),
+        api.getCurrencyConfig().catch(() => null)
+      ]);
+
+      setTickets(ticketsData || []);
+      setArtists(artistsData || []);
+      setCategories(categoriesData || []);
+      setNotices(noticesData || []);
+      if (currencyCfgRes?.etbVipTiers?.length) {
+        setEtbVipTiers(currencyCfgRes.etbVipTiers);
+      } else if (tiersData && tiersData.length > 0) {
+        setEtbVipTiers(tiersData);
+      }
+      if (currencyCfgRes?.config) setCurrencyConfig(currencyCfgRes.config);
+
+      // 2. Load private member data only when an active session exists
+      if (!hasActiveMemberSession()) {
+        setUser(null);
+        setPurchases([]);
+        setTasks([]);
+        setIncomeData(null);
+        setFinanceData(null);
+        setTeamData(null);
+        return;
+      }
+
+      const userData = await api.getUser();
+      if (!userData || !userData.id) {
+        clearMemberSession();
+        setUser(null);
+        return;
+      }
+
+      const [
         purchasesData,
         tasksData,
         incomeRes,
         financeRes,
         teamRes
       ] = await Promise.all([
-        api.getTickets().catch(() => []),
-        api.getArtists().catch(() => []),
-        api.getCategories().catch(() => []),
-        api.getNotices().catch(() => []),
-        api.getVIPTiers('USD').catch(() => VIP_TIERS),
-        api.getCurrencyConfig().catch(() => null),
         api.getPurchases().catch(() => []),
         api.getTasks().catch(() => []),
-        api.getIncome(activeCur).catch(() => null),
-        api.getFinance('ALL').catch(() => null),
+        api.getIncome('ETB').catch(() => null),
+        api.getFinance('ETB').catch(() => null),
         api.getTeam().catch(() => null)
       ]);
 
       setUser(userData);
       setMemberSession(userData);
-      setTickets(ticketsData || []);
-      setArtists(artistsData || []);
-      setCategories(categoriesData || []);
-      setNotices(noticesData || []);
-      setVipTiers(currencyCfgRes?.usdVipTiers?.length ? currencyCfgRes.usdVipTiers : (tiersData && tiersData.length > 0 ? tiersData : VIP_TIERS));
-      if (currencyCfgRes?.etbVipTiers?.length) setEtbVipTiers(currencyCfgRes.etbVipTiers);
-      if (currencyCfgRes?.config) setCurrencyConfig(currencyCfgRes.config);
       setPurchases(purchasesData || []);
       setTasks(tasksData || []);
       setIncomeData(incomeRes || null);
       setFinanceData(financeRes || null);
       setTeamData(teamRes || null);
     } catch (err: any) {
-      console.error('Failed to load initial data from server', err);
-      if (err?.message?.includes('User not found') || err?.message?.includes('Unauthorized') || err?.message?.includes('unauthorized')) {
+      const isAuthError =
+        err?.status === 401 ||
+        err?.status === 404 ||
+        err?.message?.includes('User not found') ||
+        err?.message?.includes('Unauthorized') ||
+        err?.message?.includes('unauthorized');
+      if (isAuthError) {
         clearMemberSession();
         setUser(null);
-        setAuthModalMode('login');
-        setShowAuthModal(true);
+        setPurchases([]);
+        setTasks([]);
+        setIncomeData(null);
+        setFinanceData(null);
+        setTeamData(null);
+        return;
       }
+      console.error('Failed to load initial data from server', err);
     }
   }, []);
-
-  const handleSwitchCurrency = async (currency: CurrencyCode) => {
-    if (!user) return;
-    if ((user.activeCurrency === 'ETB' ? 'ETB' : 'USD') === currency) return;
-    try {
-      const res = await api.switchCurrency(currency);
-      if (res.user) {
-        setUser(res.user);
-        setMemberSession(res.user);
-      }
-      showToast(
-        currency === 'ETB'
-          ? 'Switched workspace to Ethiopian Birr (ETB)'
-          : 'Switched workspace to USD (USDT)'
-      );
-      loadAllData();
-    } catch (err: any) {
-      showToast(err?.message || 'Unable to switch currency workspace');
-    }
-  };
 
   // Block unauthorized regular members who try to navigate to admin URLs directly
   useEffect(() => {
@@ -322,36 +325,6 @@ export default function App() {
     );
   }
 
-  // Compulsory registration / login gate:
-  // If not visiting admin panel and not authenticated, display compulsory clean Auth screen only.
-  if (!user || !hasActiveMemberSession()) {
-    return (
-      <div className="min-h-screen bg-[#0e0709] text-white flex flex-col justify-center items-center p-4">
-        <AuthModal
-          isOpen={true}
-          isMandatory={true}
-          onClose={() => {}}
-          onSuccess={(authenticatedUser) => {
-            setUser(authenticatedUser);
-            setMemberSession(authenticatedUser);
-            setShowAuthModal(false);
-            setLockedReferralCode('');
-            setIsReferralLocked(false);
-            showToast(`Welcome ${authenticatedUser.username}!`);
-            setCurrentTab('home');
-            try {
-              window.history.replaceState(null, '', '/');
-            } catch (e) {}
-            loadAllData();
-          }}
-          initialMode={authModalMode}
-          initialReferralCode={lockedReferralCode}
-          isReferralLocked={isReferralLocked}
-        />
-      </div>
-    );
-  }
-
   // Handler when a ticket is successfully purchased
   const handlePurchaseSuccess = (updatedUser: User, purchaseMsg: string) => {
     setUser(updatedUser);
@@ -362,25 +335,28 @@ export default function App() {
   const pendingTasksCount = (tasks || []).filter(t => t.isCompleted && !t.isClaimed).length;
 
   return (
-    <div className="min-h-screen bg-[#0b0c10] text-neutral-100 flex justify-center selection:bg-[#DC2626] selection:text-white">
-      {/* Mobile viewport wrapper (max-w-md matching real smartphone screens) */}
-      <div className="w-full max-w-md min-h-screen flex flex-col relative bg-[#0d0708] border-x border-[#2d171a] shadow-2xl">
+    <div className="min-h-screen bg-[#050609] text-[#F7F3EA] flex justify-center selection:bg-[#D8B268] selection:text-[#090A0E]">
+      {/* Mobile-first VIP container */}
+      <div className="w-full max-w-md min-h-screen flex flex-col relative bg-[#080a0f] border-x border-white/[0.06] shadow-[0_0_80px_rgba(0,0,0,0.9)]">
         {/* Top Header - ONLY displayed on Homepage */}
         {currentTab === 'home' && (
           <Header
             user={user}
             currentTab={currentTab}
             onOpenNotifications={() => setShowNotifications(true)}
-            onOpenVIPModal={() => setCurrentTab('mine')}
+            onOpenVIPModal={() => handleNavigateTab('mine')}
             onOpenLanguageModal={() => setShowLanguageModal(true)}
             onOpenCustomerService={() => setShowCustomerServiceModal(true)}
-            onSwitchCurrency={handleSwitchCurrency}
+            onOpenAuthModal={(mode) => {
+              setAuthModalMode(mode);
+              setShowAuthModal(true);
+            }}
           />
         )}
 
         {/* Global Toast Notification */}
         {toastMessage && (
-          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-gradient-to-r from-[#DC2626] to-[#B91C1C] text-white font-extrabold text-xs shadow-xl shadow-[#DC2626]/40 border border-[#E5A93C]/40 animate-in fade-in zoom-in-95">
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full mng-gold-surface font-bold text-xs shadow-[0_12px_28px_rgba(0,0,0,0.65)] border border-[#F8E5B6]/60 animate-in fade-in zoom-in-95 whitespace-nowrap">
             {toastMessage}
           </div>
         )}
@@ -396,7 +372,7 @@ export default function App() {
               user={user}
               onSelectTicket={(ticket) => setSelectedTicket(ticket)}
               onPlayTrack={(ticket) => setCurrentTrack(ticket)}
-              onNavigateTab={(tab) => setCurrentTab(tab)}
+              onNavigateTab={handleNavigateTab}
             />
           )}
 
@@ -404,12 +380,10 @@ export default function App() {
             <GrabView
               user={user}
               incomeData={incomeData}
-              vipTiers={vipTiers}
               etbVipTiers={etbVipTiers}
               currencyConfig={currencyConfig}
-              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
-              onNavigateTab={(tab) => setCurrentTab(tab)}
+              onNavigateTab={handleNavigateTab}
             />
           )}
 
@@ -418,7 +392,7 @@ export default function App() {
               tasks={tasks}
               user={user}
               onRefresh={loadAllData}
-              onNavigateTab={(tab) => setCurrentTab(tab)}
+              onNavigateTab={handleNavigateTab}
             />
           )}
 
@@ -426,7 +400,6 @@ export default function App() {
             <FinanceView
               financeData={financeData}
               currencyConfig={currencyConfig}
-              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
             />
           )}
@@ -437,12 +410,10 @@ export default function App() {
               teamData={teamData}
               financeData={financeData}
               incomeData={incomeData}
-              vipTiers={vipTiers}
               etbVipTiers={etbVipTiers}
               notices={notices}
-              onSwitchCurrency={handleSwitchCurrency}
               onRefresh={loadAllData}
-              onNavigateTab={(tab) => setCurrentTab(tab)}
+              onNavigateTab={handleNavigateTab}
               onOpenAuthModal={(mode?: 'login' | 'register') => {
                 setAuthModalMode(mode || 'register');
                 setShowAuthModal(true);
@@ -461,10 +432,7 @@ export default function App() {
         {/* Bottom Navigation */}
         <BottomNav
           currentTab={currentTab}
-          onChangeTab={(tab) => {
-            setCurrentTab(tab);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
+          onChangeTab={handleNavigateTab}
           pendingTasksCount={pendingTasksCount}
         />
 
@@ -475,7 +443,7 @@ export default function App() {
           onClose={() => setSelectedTicket(null)}
           onPurchaseSuccess={handlePurchaseSuccess}
           onPlayTrack={(ticket) => setCurrentTrack(ticket)}
-          onNavigateTab={(tab) => setCurrentTab(tab)}
+          onNavigateTab={handleNavigateTab}
         />
 
         <NotificationModal

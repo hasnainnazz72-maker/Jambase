@@ -128,29 +128,24 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
   const seedUser: User = {
     id: PRIMARY_USER_ID,
     username: 'VIP_StarMusician',
-    email: 'star@jambase.vip',
+    email: 'star@mngmusic.vip',
     avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80',
-    phone: '+1 (555) 892-4410',
-    walletAddress: '0xbd63907b714a667f5052c432cdc4ad3dc0d73658',
-    network: 'BEP20',
-    usdBalance: 50.0,
-    usdFrozenBalance: 0.0,
-    usdTotalAssets: 50.0,
-    etbBalance: 0.0,
+    phone: '+251911000777',
+    etbBalance: 2500.0,
     etbFrozenBalance: 0.0,
-    etbTotalAssets: 0.0,
+    etbTotalAssets: 2500.0,
     etbVipLevel: 1,
-    activeCurrency: 'USD',
-    balance: 50.0,
+    activeCurrency: 'ETB',
+    balance: 2500.0,
     frozenBalance: 0.0,
-    totalAssets: 50.0,
+    totalAssets: 2500.0,
     vipLevel: 1,
-    referralCode: 'JAM888',
+    referralCode: 'MNG888',
     validDirectMembersCount: 0,
     totalTeamMembersCount: 0,
     totalTeamDeposit: 0.0,
     isIncomePaused: false,
-    isEtbIncomePaused: true,
+    isEtbIncomePaused: false,
     autoCompound: true,
     totalEarnedIncome: 0.0,
     totalVipProfit: 0.0,
@@ -164,550 +159,44 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
     concertExpenditure: 0.0,
     financialExpenditure: 0.0,
     dailyTicketDate: todayInitialUtc,
-    dailyTicketStartingBalance: 50.0,
+    dailyTicketStartingBalance: 2500.0,
     dailyTicketSpent: 0.0,
     createdAt: new Date().toISOString(),
     isAdmin: true
   };
 
-  const seedReferrals: ReferralMember[] = [
-    {
-      id: 'ref-1',
-      username: 'CryptoBeats_Alex',
-      email: 'alex.b@musicfan.com',
-      avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 15 * 86400000).toISOString(),
-      totalDeposit: 500,
-      totalPurchases: 250,
-      balance: 320,
-      isValid: true,
-      level: 1
-    },
-    {
-      id: 'ref-2',
-      username: 'Elena_Concerts',
-      email: 'elena.v@soundstage.org',
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 12 * 86400000).toISOString(),
-      totalDeposit: 1200,
-      totalPurchases: 600,
-      balance: 850,
-      isValid: true,
-      level: 1
-    },
-    {
-      id: 'ref-3',
-      username: 'David_LiveVibes',
-      email: 'david.live@groovebox.io',
-      avatar: 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 7 * 86400000).toISOString(),
-      totalDeposit: 300,
-      totalPurchases: 150,
-      balance: 180,
-      isValid: true,
-      level: 1
-    },
-    {
-      id: 'ref-4',
-      username: 'Marcus_Fest',
-      email: 'marcus.f@livefest.net',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-      totalDeposit: 20,
-      totalPurchases: 10,
-      balance: 10,
-      isValid: false,
-      disqualifiedReason: 'Minimum $30 deposit/investment required to qualify as valid member.',
-      level: 1
-    },
-    {
-      id: 'ref-5',
-      username: 'Sophia_Synth (Sub-Tier 2)',
-      email: 'sophia@synthwave.fm',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 5 * 86400000).toISOString(),
-      totalDeposit: 800,
-      totalPurchases: 400,
-      balance: 450,
-      isValid: true,
-      level: 2
-    },
-    {
-      id: 'ref-6',
-      username: 'Lucas_Bass (Sub-Tier 2)',
-      email: 'lucas@bassdrop.cc',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 4 * 86400000).toISOString(),
-      totalDeposit: 600,
-      totalPurchases: 300,
-      balance: 320,
-      isValid: true,
-      level: 2
-    },
-    {
-      id: 'ref-7',
-      username: 'Aria_Treble (Sub-Tier 3)',
-      email: 'aria@treblemusic.org',
-      avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400&auto=format&fit=crop&q=80',
-      registeredAt: new Date(Date.now() - 1 * 86400000).toISOString(),
-      totalDeposit: 780,
-      totalPurchases: 200,
-      balance: 590,
-      isValid: true,
-      level: 3
-    }
-  ];
-
-  const seedPurchases: TicketPurchase[] = [
-    {
-      id: 'pur-101',
-      userId: PRIMARY_USER_ID,
-      ticketId: 'tkt-1',
-      ticketName: 'At Home with Chloe Flower',
-      artist: 'Chloe Flower',
-      image: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
-      unitPrice: 10,
-      quantity: 3,
-      totalAmount: 30,
-      vipLevelAtPurchase: 2,
-      createdAt: new Date(Date.now() - 3 * 86400000).toISOString(),
-      status: 'active'
-    }
-  ];
-
-  const seedIncomeRecords: IncomeRecord[] = [
-    {
-      id: 'INC-VIP-20260827-001',
-      userId: PRIMARY_USER_ID,
-      ticketName: 'At Home with Chloe Flower (VIP 2 Yield)',
-      categoryType: 'vip_profit',
-      previousBalance: 536.25,
-      incomeAmount: 13.75,
-      vipLevel: 2,
-      dailyRate: 0.025,
-      newBalance: 550.0,
-      timestamp: new Date(Date.now() - 24 * 3600000).toISOString(),
-      status: 'credited',
-      transactionId: 'TXN-VIP-894210',
-      notes: 'VIP 2 daily profit yield calculated at configured rate 2.50%'
-    },
-    {
-      id: 'INC-COMM-20260826-001',
-      userId: PRIMARY_USER_ID,
-      ticketName: 'Team Rebate: CryptoBeats_Alex (Tier 1 - 16%)',
-      categoryType: 'team_commission',
-      previousBalance: 520.25,
-      incomeAmount: 16.00,
-      vipLevel: 2,
-      dailyRate: 0.16,
-      commissionTier: 1,
-      sourceMemberName: 'CryptoBeats_Alex',
-      sourceMemberId: 'ref-1',
-      newBalance: 536.25,
-      timestamp: new Date(Date.now() - 36 * 3600000).toISOString(),
-      status: 'credited',
-      transactionId: 'TXN-COMM-772104',
-      notes: '16.0% Level A direct referral rebate from CryptoBeats_Alex activity'
-    },
-    {
-      id: 'INC-VIP-20260826-001',
-      userId: PRIMARY_USER_ID,
-      ticketName: 'At Home with Chloe Flower (VIP 2 Yield)',
-      categoryType: 'vip_profit',
-      previousBalance: 506.84,
-      incomeAmount: 13.41,
-      vipLevel: 2,
-      dailyRate: 0.025,
-      newBalance: 520.25,
-      timestamp: new Date(Date.now() - 48 * 3600000).toISOString(),
-      status: 'credited',
-      transactionId: 'TXN-VIP-893104',
-      notes: 'VIP 2 daily profit yield calculated at configured rate 2.50%'
-    }
-  ];
-
+  const seedReferrals: ReferralMember[] = [];
+  const seedPurchases: TicketPurchase[] = [];
+  const seedIncomeRecords: IncomeRecord[] = [];
   const seedTransactions: Transaction[] = [
     {
       id: 'TXN-DEP-901',
       userId: PRIMARY_USER_ID,
       type: 'deposit',
       category: 'deposit',
-      amount: 5000,
+      amount: 2500,
+      currency: 'ETB',
       status: 'completed',
       title: 'CBE Bank Deposit',
-      description: 'Recharge credited successfully via Commercial Bank of Ethiopia',
+      description: 'Initial ETB balance via Commercial Bank of Ethiopia (CBE)',
       txHash: 'CBE-TX-90184201',
-      createdAt: new Date(Date.now() - 20 * 86400000).toISOString()
-    },
-    {
-      id: 'TXN-PUR-902',
-      userId: PRIMARY_USER_ID,
-      type: 'ticket_purchase',
-      category: 'ticket_purchase',
-      amount: 90,
-      status: 'completed',
-      title: 'Purchased 3x At Home with Chloe Flower',
-      description: 'Order #tkt-1 executed at $30.00 USDT each',
-      createdAt: new Date(Date.now() - 3 * 86400000).toISOString()
-    },
-    {
-      id: 'TXN-VIP-903',
-      userId: PRIMARY_USER_ID,
-      type: 'vip_profit',
-      category: 'vip_profit',
-      amount: 1.25,
-      vipLevel: 2,
-      appliedRate: 0.025,
-      status: 'completed',
-      title: 'VIP 2 Profit Yield: At Home with Chloe Flower',
-      description: '+$1.25 USDT VIP 2 yield (2.50%) credited to Available Balance',
-      createdAt: new Date(Date.now() - 24 * 3600000).toISOString()
-    },
-    {
-      id: 'TXN-COMM-904',
-      userId: PRIMARY_USER_ID,
-      type: 'team_commission',
-      category: 'team_commission',
-      amount: 32.00,
-      commissionTier: 1,
-      appliedRate: 0.16,
-      sourceMemberName: 'CryptoBeats_Alex',
-      status: 'completed',
-      title: 'Team Commission: Tier 1 (Direct A - 16%)',
-      description: '+$32.00 USDT commission from CryptoBeats_Alex',
-      createdAt: new Date(Date.now() - 36 * 3600000).toISOString()
+      createdAt: new Date(Date.now() - 2 * 86400000).toISOString()
     }
   ];
-
-  const seedWithdrawals: WithdrawalRequest[] = [
-    {
-      id: 'WD-8819',
-      userId: PRIMARY_USER_ID,
-      username: 'VIP_StarMusician',
-      amount: 50.0,
-      fee: 3.5,
-      netAmount: 46.5,
-      walletAddress: '0xbd63907b714a667f5052c432cdc4ad3dc0d73658',
-      network: 'BEP20',
-      status: 'Pending',
-      createdAt: new Date(Date.now() - 4 * 3600000).toISOString(),
-      txId: 'WD-8819-USDT'
-    }
-  ];
-
-  const seedDeposits: DepositRequest[] = [
-    {
-      id: 'DEP-401',
-      userId: PRIMARY_USER_ID,
-      username: 'VIP_StarMusician',
-      amount: 100.0,
-      network: 'BEP20',
-      walletAddress: '0xbd63907b714a667f5052c432cdc4ad3dc0d73658',
-      txHash: '0x9a8f273b182046ca94c14838f714a667f5052c432cdc4ad3dc0d73658',
-      status: 'Completed',
-      createdAt: new Date(Date.now() - 20 * 86400000).toISOString()
-    }
-  ];
-
+  const seedWithdrawals: WithdrawalRequest[] = [];
+  const seedDeposits: DepositRequest[] = [];
   const allSeedUsers: Record<string, User> = {
-    [PRIMARY_USER_ID]: seedUser,
-    'usr-ref-1': {
-      id: 'usr-ref-1',
-      username: 'CryptoBeats_Alex',
-      email: 'alex.b@musicfan.com',
-      avatar: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 342-9981',
-      walletAddress: 'TCryptoAlex99BeatZTRC20OfficialWallet',
-      network: 'TRC20',
-      balance: 320.0,
-      frozenBalance: 0.0,
-      totalAssets: 320.0,
-      vipLevel: 2,
-      referralCode: 'ALEX88',
-      referredBy: 'JAM888',
-      status: 'active',
-      validDirectMembersCount: 2,
-      totalTeamMembersCount: 3,
-      totalTeamDeposit: 1400.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 45.80,
-      totalVipProfit: 32.00,
-      totalTeamCommission: 13.80,
-      todayVipProfit: 8.00,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 8.00,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 500.0,
-      totalWithdrawal: 180.0,
-      totalPurchases: 250.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 30 * 60000).toISOString(),
-      passwordHint: 'AlexVip#2026!',
-      adminNotes: 'Direct Tier 1 VIP Member. Verified deposits and fast payouts.',
-      createdAt: new Date(Date.now() - 15 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-2': {
-      id: 'usr-ref-2',
-      username: 'Elena_Concerts',
-      email: 'elena.v@soundstage.org',
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=400&auto=format&fit=crop&q=80',
-      phone: '+44 7911 123456',
-      walletAddress: 'TElenAudioVipSoundstageTRC20DepositNode',
-      network: 'TRC20',
-      balance: 850.0,
-      frozenBalance: 0.0,
-      totalAssets: 850.0,
-      vipLevel: 3,
-      referralCode: 'ELENA7',
-      referredBy: 'JAM888',
-      status: 'active',
-      validDirectMembersCount: 4,
-      totalTeamMembersCount: 8,
-      totalTeamDeposit: 3600.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 142.50,
-      totalVipProfit: 95.00,
-      totalTeamCommission: 47.50,
-      todayVipProfit: 25.50,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 25.50,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 1200.0,
-      totalWithdrawal: 350.0,
-      totalPurchases: 600.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 5 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 15 * 60000).toISOString(),
-      passwordHint: 'ElenaConcert#99!',
-      adminNotes: 'High volume VIP 3 promoter. Strong team expansion in UK/EU.',
-      createdAt: new Date(Date.now() - 12 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-3': {
-      id: 'usr-ref-3',
-      username: 'David_LiveVibes',
-      email: 'david.live@groovebox.io',
-      avatar: 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 782-9014',
-      walletAddress: '0xDavidLiveVibesBEP20SafeVaultNode',
-      network: 'BEP20',
-      balance: 180.0,
-      frozenBalance: 0.0,
-      totalAssets: 180.0,
-      vipLevel: 1,
-      referralCode: 'DAVID1',
-      referredBy: 'JAM888',
-      status: 'active',
-      validDirectMembersCount: 1,
-      totalTeamMembersCount: 1,
-      totalTeamDeposit: 300.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 22.10,
-      totalVipProfit: 18.50,
-      totalTeamCommission: 3.60,
-      todayVipProfit: 3.42,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 3.42,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 300.0,
-      totalWithdrawal: 120.0,
-      totalPurchases: 150.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 10 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 2 * 3600000).toISOString(),
-      passwordHint: 'DavidLive#2026',
-      adminNotes: 'Consistent daily task executor.',
-      createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-4': {
-      id: 'usr-ref-4',
-      username: 'Marcus_Fest',
-      email: 'marcus.f@livefest.net',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 431-8899',
-      walletAddress: 'TMarcusFestDemoLowBalanceAddress',
-      network: 'TRC20',
-      balance: 10.0,
-      frozenBalance: 0.0,
-      totalAssets: 10.0,
-      vipLevel: 1,
-      referralCode: 'MARCUS4',
-      referredBy: 'JAM888',
-      status: 'active',
-      validDirectMembersCount: 0,
-      totalTeamMembersCount: 0,
-      totalTeamDeposit: 20.0,
-      isIncomePaused: true,
-      incomePauseReason: 'Minimum $10.00 Account Balance Required to Work and Earn VIP Yield',
-      autoCompound: true,
-      totalEarnedIncome: 1.20,
-      totalVipProfit: 1.20,
-      totalTeamCommission: 0.0,
-      todayVipProfit: 0.0,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 0.0,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 20.0,
-      totalWithdrawal: 0.0,
-      totalPurchases: 10.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 48 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 40 * 3600000).toISOString(),
-      passwordHint: 'MarcusFest#2026',
-      adminNotes: 'Pending minimum $30 top-up for active VIP yield qualification.',
-      createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-5': {
-      id: 'usr-ref-5',
-      username: 'Sophia_Synth',
-      email: 'sophia@synthwave.fm',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 919-2244',
-      walletAddress: 'TSophiaSynthTier2SubordinateNodeTRC',
-      network: 'TRC20',
-      balance: 450.0,
-      frozenBalance: 0.0,
-      totalAssets: 450.0,
-      vipLevel: 2,
-      referralCode: 'SOPHIA5',
-      referredBy: 'ALEX88',
-      status: 'active',
-      validDirectMembersCount: 3,
-      totalTeamMembersCount: 5,
-      totalTeamDeposit: 2200.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 78.40,
-      totalVipProfit: 55.00,
-      totalTeamCommission: 23.40,
-      todayVipProfit: 11.25,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 11.25,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 800.0,
-      totalWithdrawal: 350.0,
-      totalPurchases: 400.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 6 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 45 * 60000).toISOString(),
-      passwordHint: 'SynthSophia#88',
-      adminNotes: 'Tier 2 subordinate of CryptoBeats_Alex. Reliable VIP performer.',
-      createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-6': {
-      id: 'usr-ref-6',
-      username: 'Lucas_Bass',
-      email: 'lucas@bassdrop.cc',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 670-3321',
-      walletAddress: '0xLucasBassDropBEP20SafeDeposit',
-      network: 'BEP20',
-      balance: 320.0,
-      frozenBalance: 0.0,
-      totalAssets: 320.0,
-      vipLevel: 2,
-      referralCode: 'LUCAS6',
-      referredBy: 'ALEX88',
-      status: 'active',
-      validDirectMembersCount: 1,
-      totalTeamMembersCount: 2,
-      totalTeamDeposit: 900.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 41.20,
-      totalVipProfit: 34.00,
-      totalTeamCommission: 7.20,
-      todayVipProfit: 8.00,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 8.00,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 600.0,
-      totalWithdrawal: 280.0,
-      totalPurchases: 300.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 14 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 3 * 3600000).toISOString(),
-      passwordHint: 'BassLucas#2026',
-      adminNotes: 'Tier 2 subordinate. Verified account.',
-      createdAt: new Date(Date.now() - 4 * 86400000).toISOString(),
-      isAdmin: false
-    },
-    'usr-ref-7': {
-      id: 'usr-ref-7',
-      username: 'Aria_Treble',
-      email: 'aria@treblemusic.org',
-      avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400&auto=format&fit=crop&q=80',
-      phone: '+1 (555) 880-1122',
-      walletAddress: 'TAriaTrebleMusicTRC20AddressNode77',
-      network: 'TRC20',
-      balance: 590.0,
-      frozenBalance: 0.0,
-      totalAssets: 590.0,
-      vipLevel: 2,
-      referralCode: 'ARIA77',
-      referredBy: 'SOPHIA5',
-      status: 'active',
-      validDirectMembersCount: 2,
-      totalTeamMembersCount: 2,
-      totalTeamDeposit: 780.0,
-      isIncomePaused: false,
-      autoCompound: true,
-      totalEarnedIncome: 62.10,
-      totalVipProfit: 48.50,
-      totalTeamCommission: 13.60,
-      todayVipProfit: 14.75,
-      todayTeamCommission: 0.0,
-      todayTicketIncome: 14.75,
-      todayConcertIncome: 0.0,
-      todayFinancialIncome: 0.0,
-      totalDeposit: 780.0,
-      totalWithdrawal: 190.0,
-      totalPurchases: 200.0,
-      recordExpenditure: 0.0,
-      concertExpenditure: 0.0,
-      financialExpenditure: 0.0,
-      lastLoginAt: new Date(Date.now() - 4 * 3600000).toISOString(),
-      lastActiveAt: new Date(Date.now() - 10 * 60000).toISOString(),
-      passwordHint: 'AriaTreble#77!',
-      adminNotes: 'Tier 3 subordinate of team tree. Highly active in live event vouchers.',
-      createdAt: new Date(Date.now() - 1 * 86400000).toISOString(),
-      isAdmin: false
-    }
+    [PRIMARY_USER_ID]: seedUser
   };
 
   return {
-    version: 1,
+    version: 2,
     lastUpdated: new Date().toISOString(),
     users: allSeedUsers,
     referrals: seedReferrals,
     purchases: seedPurchases,
     incomeRecords: seedIncomeRecords,
+    taskCommissions: [],
     transactions: seedTransactions,
     withdrawals: seedWithdrawals,
     deposits: seedDeposits,
@@ -724,7 +213,7 @@ const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
       link: 'https://t.me/Camila85260'
     },
     metadata: {
-      systemName: 'HBO JAMBASE MUSIC Platform Database',
+      systemName: 'MNG MUSIC Platform Database (ETB Only)',
       totalBackupsGenerated: 0,
       dbCreatedAt: new Date().toISOString()
     }
@@ -769,10 +258,13 @@ class DatabaseManager {
           // Ensure default metadata
           if (!parsed.metadata) {
             parsed.metadata = {
-              systemName: 'HBO JAMBASE MUSIC Platform Database',
+              systemName: 'MNG MUSIC Platform Database (ETB Only)',
               totalBackupsGenerated: 0,
               dbCreatedAt: new Date().toISOString()
             };
+            needsSave = true;
+          } else if (parsed.metadata.systemName && parsed.metadata.systemName.includes('JAMBASE')) {
+            parsed.metadata.systemName = 'MNG MUSIC Platform Database (ETB Only)';
             needsSave = true;
           }
 
@@ -785,12 +277,16 @@ class DatabaseManager {
             parsed.taskCommissions = [];
           }
 
-          // Ensure platform dual-currency configuration
+          // Ensure platform ETB-only configuration (crypto payouts disabled)
           if (!parsed.currencyConfig) {
-            parsed.currencyConfig = { ...DEFAULT_CURRENCY_CONFIG };
+            parsed.currencyConfig = { ...DEFAULT_CURRENCY_CONFIG, etbCryptoWithdrawEnabled: false };
             needsSave = true;
           } else {
-            const mergedConfig = { ...DEFAULT_CURRENCY_CONFIG, ...parsed.currencyConfig };
+            const mergedConfig = {
+              ...DEFAULT_CURRENCY_CONFIG,
+              ...parsed.currencyConfig,
+              etbCryptoWithdrawEnabled: false
+            };
             if (JSON.stringify(mergedConfig) !== JSON.stringify(parsed.currencyConfig)) {
               parsed.currencyConfig = mergedConfig;
               needsSave = true;
@@ -854,8 +350,8 @@ class DatabaseManager {
                 needsSave = true;
               }
 
-              if (u.activeCurrency !== 'USD' && u.activeCurrency !== 'ETB') {
-                u.activeCurrency = (u.etbBalance > 0 && u.usdBalance === 0) ? 'ETB' : 'USD';
+              if (u.activeCurrency !== 'ETB') {
+                u.activeCurrency = 'ETB';
                 needsSave = true;
               }
 
@@ -871,16 +367,11 @@ class DatabaseManager {
                 u.isEtbIncomePaused = (u.etbBalance || 0) < (parsed.currencyConfig?.etbMinDeposit || 2000);
                 needsSave = true;
               }
-              if (typeof u.isIncomePaused !== 'boolean') {
-                u.isIncomePaused = (u.usdBalance || 0) < (parsed.currencyConfig?.usdMinDeposit || 10);
-                needsSave = true;
-              }
 
-              // Mirror activeCurrency to primary convenience fields
-              const isEtbActive = u.activeCurrency === 'ETB';
-              const targetBal = isEtbActive ? u.etbBalance : u.usdBalance;
-              const targetFrz = isEtbActive ? u.etbFrozenBalance : u.usdFrozenBalance;
-              const targetTot = isEtbActive ? etbTotal : usdTotal;
+              // Mirror ETB fields to primary convenience fields (legacy usdBalance/usdFrozenBalance left passively intact for deployGuard)
+              const targetBal = u.etbBalance || 0;
+              const targetFrz = u.etbFrozenBalance || 0;
+              const targetTot = etbTotal;
               if (u.balance !== targetBal || u.frozenBalance !== targetFrz || u.totalAssets !== targetTot) {
                 u.balance = targetBal;
                 u.frozenBalance = targetFrz;
@@ -1243,10 +734,10 @@ class DatabaseManager {
     }
 
     checks.push({
-      name: 'Member Account Records & Non-Negative Dual Balances (USD & ETB)',
+      name: 'Member Account Records & Non-Negative ETB Balances',
       passed: negativeBalancesCount === 0,
       details: negativeBalancesCount === 0
-        ? `All ${userKeys.length} member accounts have valid, non-negative USD & ETB balances.`
+        ? `All ${userKeys.length} member accounts have valid, non-negative ETB balances.`
         : `WARNING: Found ${negativeBalancesCount} accounts with invalid balance formatting.`
     });
 
@@ -1254,7 +745,7 @@ class DatabaseManager {
       name: 'Asset Mathematical Consistency (Available + Frozen = Total Assets)',
       passed: mathDiscrepanciesCount === 0,
       details: mathDiscrepanciesCount === 0
-        ? 'All member USD & ETB asset equations match perfectly.'
+        ? 'All member ETB asset equations match perfectly.'
         : `Note: ${mathDiscrepanciesCount} accounts had rounding drift adjusted.`
     });
 
@@ -1262,10 +753,10 @@ class DatabaseManager {
     const txCount = (db.transactions || []).length;
     const invalidTx = (db.transactions || []).filter(t => !t.id || !t.userId || typeof t.amount !== 'number');
     checks.push({
-      name: 'Transaction Ledger & Currency Separation Integrity',
+      name: 'ETB Transaction Ledger Integrity',
       passed: invalidTx.length === 0,
       details: invalidTx.length === 0
-        ? `All ${txCount} historical transactions are fully verified and currency-isolated.`
+        ? `All ${txCount} historical transactions are fully verified.`
         : `Found ${invalidTx.length} unlinked transaction items.`
     });
 
@@ -1339,7 +830,7 @@ class DatabaseManager {
    */
   public importData(importedDb: PlatformDatabaseSchema): { success: boolean; message: string } {
     if (!importedDb || !importedDb.users || typeof importedDb.users !== 'object') {
-      return { success: false, message: 'Uploaded file does not match HBO JAMBASE MUSIC Database schema.' };
+      return { success: false, message: 'Uploaded file does not match MNG MUSIC Database schema.' };
     }
 
     // Safety backup of current state
@@ -1352,6 +843,14 @@ class DatabaseManager {
       success: true,
       message: `Database successfully imported and verified. Restored ${Object.keys(importedDb.users).length} member accounts and ${(importedDb.transactions || []).length} transactions.`
     };
+  }
+
+  /**
+   * Reloads the database from disk into memory (used after emergency rollback)
+   */
+  public reloadFromDisk(): PlatformDatabaseSchema {
+    this.inMemoryDb = this.loadDatabaseFromDisk();
+    return this.inMemoryDb;
   }
 
   /**

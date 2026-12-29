@@ -1,18 +1,88 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #07080b;
+  --color-midnight: #0c0f16;
+  --color-surface: #121621;
+  --color-surface-elevated: #171c2a;
+  --color-gold: #d8b268;
+  --color-gold-bright: #f0d395;
+  --color-gold-deep: #9c7432;
+  --color-ivory: #f7f3ea;
+  --color-platinum: #9ba3b4;
+}
+
+:root {
+  color-scheme: dark;
+  --mng-bg: #07080b;
+  --mng-panel: #121621;
+  --mng-panel-elevated: #171c2a;
+  --mng-border: rgba(255, 255, 255, 0.08);
+  --mng-border-gold: rgba(216, 178, 104, 0.32);
+  --mng-gold: #d8b268;
+  --mng-gold-light: #f0d395;
+  --mng-ivory: #f7f3ea;
+  --mng-muted: #9ba3b4;
+}
 
 @layer utilities {
-  /* Hide scrollbar for Chrome, Safari and Opera */
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
-  /* Hide scrollbar for IE, Edge and Firefox */
   .scrollbar-none {
-    -ms-overflow-style: none;  /* IE and Edge */
-    scrollbar-width: none;  /* Firefox */
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
-
   .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom, 1rem);
+    padding-bottom: env(safe-area-inset-bottom, 0.75rem);
+  }
+  .font-display {
+    font-family: "Outfit", system-ui, -apple-system, sans-serif;
+  }
+  .mng-gold-text {
+    background: linear-gradient(135deg, #f8e5b6 0%, #d8b268 48%, #b3893f 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .mng-gold-surface {
+    background: linear-gradient(135deg, #e7c67f 0%, #cfa556 55%, #a87e36 100%);
+    color: #0b0c10;
+  }
+  .mng-gold-surface:hover {
+    background: linear-gradient(135deg, #f2d79a 0%, #dbb366 55%, #b88b3f 100%);
+  }
+  .mng-card {
+    background: linear-gradient(180deg, rgba(22, 27, 40, 0.94) 0%, rgba(14, 17, 26, 0.98) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .mng-card-gold {
+    background: linear-gradient(155deg, rgba(31, 26, 19, 0.96) 0%, rgba(16, 19, 28, 0.98) 55%, rgba(10, 12, 18, 1) 100%);
+    border: 1px solid rgba(216, 178, 104, 0.3);
+  }
+  .mng-ticket-notch-l,
+  .mng-ticket-notch-r {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    background-color: #0a0c12;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  .mng-ticket-notch-l {
+    left: -7px;
+    border-right: 1px solid rgba(216, 178, 104, 0.25);
+  }
+  .mng-ticket-notch-r {
+    right: -7px;
+    border-left: 1px solid rgba(216, 178, 104, 0.25);
   }
 }
 
@@ -21,15 +91,46 @@
   100% { transform: translateX(-100%); }
 }
 
+@keyframes mng-orbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes mng-ring-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50% { transform: scale(1.06); opacity: 0.8; }
+}
+
 .animate-marquee {
   display: inline-block;
   white-space: nowrap;
-  animation: marquee 22s linear infinite;
+  animation: marquee 24s linear infinite;
 }
 
+.mng-orbit-slow {
+  animation: mng-orbit 18s linear infinite;
+}
+
+.mng-ring-breathe {
+  animation: mng-ring-breathe 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .mng-orbit-slow,
+  .mng-ring-breathe {
+    animation: none !important;
+  }
+}
+
+html,
 body {
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: #0b0c10;
-  color: #f3f4f6;
+  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: #07080b;
+  color: #f7f3ea;
   -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

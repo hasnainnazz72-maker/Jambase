@@ -56,20 +56,17 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'frozen' | 'paused'>('all');
   const [vipFilter, setVipFilter] = useState<string>('all');
-  const [currencyFilter, setCurrencyFilter] = useState<'ALL' | 'USD' | 'ETB'>('ALL');
-  const [sortBy, setSortBy] = useState<'balance_desc' | 'etb_balance_desc' | 'balance_asc' | 'created_desc' | 'created_asc' | 'vip_desc' | 'name_asc'>('balance_desc');
+  const [sortBy, setSortBy] = useState<'etb_balance_desc' | 'etb_balance_asc' | 'created_desc' | 'created_asc' | 'vip_desc' | 'name_asc'>('etb_balance_desc');
 
   // Modals & Drawers
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [detailData, setDetailData] = useState<AdminMemberDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailTab, setDetailTab] = useState<'overview' | 'transactions' | 'income' | 'tickets' | 'referrals'>('overview');
-  const [detailTxCurrencyFilter, setDetailTxCurrencyFilter] = useState<'ALL' | 'USD' | 'ETB'>('ALL');
 
   // Balance Adjustment Modal
   const [showBalanceModal, setShowBalanceModal] = useState<boolean>(false);
   const [balanceTargetUser, setBalanceTargetUser] = useState<User | null>(null);
-  const [balanceCurrency, setBalanceCurrency] = useState<CurrencyCode>('USD');
   const [balanceAction, setBalanceAction] = useState<'add' | 'deduct'>('add');
   const [balanceAmount, setBalanceAmount] = useState<string>('');
   const [balanceType, setBalanceType] = useState<string>('admin_recharge');
@@ -88,12 +85,8 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
   const [showStatusModal, setShowStatusModal] = useState<boolean>(false);
   const [statusTargetUser, setStatusTargetUser] = useState<User | null>(null);
   const [statusValue, setStatusValue] = useState<'active' | 'suspended' | 'frozen'>('active');
-  const [activeCurrencyValue, setActiveCurrencyValue] = useState<CurrencyCode>('USD');
-  const [isIncomePausedValue, setIsIncomePausedValue] = useState<boolean>(false);
-  const [incomePauseReasonValue, setIncomePauseReasonValue] = useState<string>('');
   const [isEtbIncomePausedValue, setIsEtbIncomePausedValue] = useState<boolean>(false);
   const [etbIncomePauseReasonValue, setEtbIncomePauseReasonValue] = useState<string>('');
-  const [vipLevelValue, setVipLevelValue] = useState<number>(1);
   const [etbVipLevelValue, setEtbVipLevelValue] = useState<number>(1);
   const [walletAddressValue, setWalletAddressValue] = useState<string>('');
   const [phoneValue, setPhoneValue] = useState<string>('');
@@ -106,13 +99,11 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
   const [newEmail, setNewEmail] = useState<string>('');
   const [newPhone, setNewPhone] = useState<string>('');
   const [newPass, setNewPass] = useState<string>('');
-  const [newCurrency, setNewCurrency] = useState<CurrencyCode>('USD');
-  const [newInitialBalance, setNewInitialBalance] = useState<string>('100');
-  const [newVipLevel, setNewVipLevel] = useState<number>(1);
+  const [newInitialBalance, setNewInitialBalance] = useState<string>('2000');
   const [newEtbVipLevel, setNewEtbVipLevel] = useState<number>(1);
   const [newWalletAddress, setNewWalletAddress] = useState<string>('');
   const [newReferralCode, setNewReferralCode] = useState<string>('');
-  const [newReferredBy, setNewReferredBy] = useState<string>('JAM888');
+  const [newReferredBy, setNewReferredBy] = useState<string>('');
   const [newAdminNotes, setNewAdminNotes] = useState<string>('');
   const [createSubmitting, setCreateSubmitting] = useState<boolean>(false);
 
@@ -163,7 +154,6 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
     setSelectedMemberId(user.id);
     setDetailLoading(true);
     setDetailTab('overview');
-    setDetailTxCurrencyFilter('ALL');
     try {
       const detail = await api.getAdminMemberDetail(user.id);
       setDetailData(detail);
@@ -183,37 +173,30 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
     }
   };
 
-  // Open Balance Modal
-  const openBalanceModal = (user: User, defaultAction: 'add' | 'deduct' = 'add', defaultCurrency?: CurrencyCode) => {
-    const inferredCurrency: CurrencyCode =
-      defaultCurrency || (user.activeCurrency === 'ETB' || ((user.etbBalance || 0) > 0 && (user.usdBalance ?? user.balance ?? 0) === 0) ? 'ETB' : 'USD');
+  // Open Balance Modal (ETB only)
+  const openBalanceModal = (user: User, defaultAction: 'add' | 'deduct' = 'add') => {
     setBalanceTargetUser(user);
-    setBalanceCurrency(inferredCurrency);
     setBalanceAction(defaultAction);
     setBalanceAmount('');
     setBalanceType(defaultAction === 'add' ? 'admin_recharge' : 'admin_deduction');
-    setBalanceReason(defaultAction === 'add' ? 'VIP Platform Bonus / Administrative Credit' : 'Administrative Correction / Audit Deduction');
+    setBalanceReason(defaultAction === 'add' ? 'ETB Platform Bonus / Administrative Credit' : 'Administrative Correction / Audit Deduction');
     setShowBalanceModal(true);
   };
 
-  // Handle Balance Adjustment
+  // Handle Balance Adjustment (ETB only)
   const handleBalanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!balanceTargetUser) return;
     const amount = parseFloat(balanceAmount);
     if (isNaN(amount) || amount <= 0) {
-      showToast('Please enter a valid amount greater than 0', true);
+      showToast('Please enter a valid ETB amount greater than 0', true);
       return;
     }
 
-    const currentAvail =
-      balanceCurrency === 'ETB'
-        ? (balanceTargetUser.etbBalance ?? 0)
-        : (balanceTargetUser.usdBalance ?? balanceTargetUser.balance ?? 0);
+    const currentAvail = balanceTargetUser.etbBalance ?? 0;
 
     if (balanceAction === 'deduct' && amount > currentAvail) {
-      const amtStr = balanceCurrency === 'ETB' ? `${currentAvail.toLocaleString()} ETB` : `$${currentAvail.toFixed(2)} USDT`;
-      showToast(`Member only has ${amtStr} available in ${balanceCurrency} wallet. Cannot deduct ${amount}.`, true);
+      showToast(`Member only has ${currentAvail.toLocaleString()} ETB available. Cannot deduct ${amount.toLocaleString()} ETB.`, true);
       return;
     }
 
@@ -222,7 +205,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
       const res = await api.adjustMemberBalance(balanceTargetUser.id, {
         action: balanceAction,
         amount,
-        currency: balanceCurrency,
+        currency: 'ETB',
         type: balanceType,
         reason: balanceReason,
         adminOperator: 'SuperAdmin'
@@ -281,12 +264,8 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
   const openStatusModal = (user: User) => {
     setStatusTargetUser(user);
     setStatusValue(user.status || 'active');
-    setActiveCurrencyValue(user.activeCurrency === 'ETB' ? 'ETB' : 'USD');
-    setIsIncomePausedValue(Boolean(user.isIncomePaused));
-    setIncomePauseReasonValue(user.incomePauseReason || 'Minimum $10.00 Account Balance Required to Work and Earn VIP Yield');
     setIsEtbIncomePausedValue(Boolean(user.isEtbIncomePaused));
     setEtbIncomePauseReasonValue(user.etbIncomePauseReason || 'Minimum 2,000 ETB Account Balance Required to Earn ETB VIP Profit');
-    setVipLevelValue(user.vipLevel || 1);
     setEtbVipLevelValue(user.etbVipLevel || 1);
     setWalletAddressValue(user.walletAddress || '');
     setPhoneValue(user.phone || '');
@@ -302,9 +281,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
     try {
       const payload: Parameters<typeof api.updateMemberStatus>[1] = {
         status: statusValue,
-        activeCurrency: activeCurrencyValue,
-        isIncomePaused: isIncomePausedValue,
-        incomePauseReason: isIncomePausedValue ? incomePauseReasonValue : undefined,
+        activeCurrency: 'ETB',
         isEtbIncomePaused: isEtbIncomePausedValue,
         etbIncomePauseReason: isEtbIncomePausedValue ? etbIncomePauseReasonValue : undefined,
         walletAddress: walletAddressValue,
@@ -312,10 +289,6 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
         adminNotes: adminNotesValue
       };
 
-      if (vipLevelValue !== (statusTargetUser.vipLevel || 1)) {
-        payload.vipLevel = vipLevelValue;
-        payload.customVipOverride = true;
-      }
       if (etbVipLevelValue !== (statusTargetUser.etbVipLevel || 1)) {
         payload.etbVipLevel = etbVipLevelValue;
         payload.etbCustomVipOverride = true;
@@ -342,14 +315,12 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
     setNewUsername('');
     setNewEmail('');
     setNewPhone('');
-    setNewPass(`Vip#${Math.floor(100000 + Math.random() * 900000)}`);
-    setNewCurrency('USD');
-    setNewInitialBalance('100');
-    setNewVipLevel(1);
+    setNewPass(`Mng#${Math.floor(100000 + Math.random() * 900000)}`);
+    setNewInitialBalance('2000');
     setNewEtbVipLevel(1);
     setNewWalletAddress('');
-    setNewReferralCode(`JB${Math.floor(100000 + Math.random() * 900000)}`);
-    setNewReferredBy('JAM888');
+    setNewReferralCode(`MNG${Math.floor(100000 + Math.random() * 900000)}`);
+    setNewReferredBy('');
     setNewAdminNotes('');
     setShowCreateModal(true);
   };
@@ -368,9 +339,8 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
         email: newEmail.trim() || undefined,
         phone: newPhone.trim() || undefined,
         password: newPass.trim(),
-        currency: newCurrency,
+        currency: 'ETB',
         initialBalance: parseFloat(newInitialBalance) || 0,
-        vipLevel: newVipLevel,
         etbVipLevel: newEtbVipLevel,
         walletAddress: newWalletAddress.trim() || undefined,
         referralCode: newReferralCode.trim() || undefined,
@@ -405,27 +375,20 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
       }
     }
 
-    // Currency filter
-    if (currencyFilter === 'USD') {
-      if ((m.usdTotalAssets ?? m.usdBalance ?? m.balance ?? 0) <= 0 && m.activeCurrency !== 'USD') return false;
-    } else if (currencyFilter === 'ETB') {
-      if ((m.etbTotalAssets ?? m.etbBalance ?? 0) <= 0 && m.activeCurrency !== 'ETB') return false;
-    }
-
     // Status filter
     if (statusFilter === 'active') {
       if (m.status === 'suspended' || m.status === 'frozen') return false;
     } else if (statusFilter === 'suspended') {
       if (m.status !== 'suspended') return false;
     } else if (statusFilter === 'frozen') {
-      if (m.status !== 'frozen' && (m.usdFrozenBalance ?? m.frozenBalance ?? 0) <= 0 && (m.etbFrozenBalance ?? 0) <= 0) return false;
+      if (m.status !== 'frozen' && (m.etbFrozenBalance ?? 0) <= 0) return false;
     } else if (statusFilter === 'paused') {
-      if (!m.isIncomePaused && !m.isEtbIncomePaused) return false;
+      if (!m.isEtbIncomePaused) return false;
     }
 
-    // VIP filter
+    // ETB VIP filter
     if (vipFilter !== 'all') {
-      if (String(m.vipLevel || 1) !== vipFilter) return false;
+      if (String(m.etbVipLevel || 1) !== vipFilter) return false;
     }
 
     return true;
@@ -433,16 +396,13 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
 
   // Sort
   filteredMembers.sort((a, b) => {
-    const aUsd = a.usdBalance ?? a.balance ?? 0;
-    const bUsd = b.usdBalance ?? b.balance ?? 0;
     const aEtb = a.etbBalance ?? 0;
     const bEtb = b.etbBalance ?? 0;
-    if (sortBy === 'balance_desc') return bUsd - aUsd;
     if (sortBy === 'etb_balance_desc') return bEtb - aEtb;
-    if (sortBy === 'balance_asc') return aUsd - bUsd;
+    if (sortBy === 'etb_balance_asc') return aEtb - bEtb;
     if (sortBy === 'created_desc') return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     if (sortBy === 'created_asc') return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
-    if (sortBy === 'vip_desc') return (b.vipLevel || 1) - (a.vipLevel || 1);
+    if (sortBy === 'vip_desc') return (b.etbVipLevel || 1) - (a.etbVipLevel || 1);
     if (sortBy === 'name_asc') return (a.username || '').localeCompare(b.username || '');
     return 0;
   });
@@ -534,7 +494,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
           <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Active Members</p>
           <div className="flex items-baseline gap-2 mt-2">
             <span className="text-2xl lg:text-3xl font-bold text-emerald-400 tracking-tight">
-              {summary?.totalActive ?? members.filter(m => m.status !== 'suspended' && (m.balance > 0 || !m.isIncomePaused)).length}
+              {summary?.totalActive ?? members.filter(m => m.status !== 'suspended' && ((m.etbBalance ?? 0) > 0 || !m.isEtbIncomePaused)).length}
             </span>
             <div className="flex items-center gap-1 text-xs text-emerald-400 font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -544,85 +504,53 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
           <p className="text-xs text-slate-500 mt-1">Earning VIP yields & active</p>
         </div>
 
-        {/* Total Platform Balance (USD & ETB) */}
+        {/* Total ETB Available Funds */}
         <div className="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl relative overflow-hidden group">
           <div className="absolute top-0 right-0 p-3 opacity-10 group-hover:opacity-20 transition-opacity">
-            <DollarSign className="w-16 h-16 text-amber-400" />
+            <Coins className="w-16 h-16 text-emerald-400" />
           </div>
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Available Funds (USD / ETB)</p>
-          <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-xl lg:text-2xl font-bold text-amber-400 tracking-tight font-mono">
-              ${(summary?.totalUsdBalance ?? summary?.totalPlatformBalance ?? members.reduce((sum, m) => sum + (m.usdBalance ?? m.balance ?? 0), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
-            <span className="text-[11px] text-slate-400 font-medium">USDT</span>
-          </div>
-          <div className="flex items-baseline gap-1.5 mt-1">
-            <span className="text-sm font-bold text-emerald-400 font-mono">
+          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Available ETB Funds</p>
+          <div className="flex items-baseline gap-1.5 mt-2">
+            <span className="text-xl lg:text-2xl font-bold text-emerald-400 tracking-tight font-mono">
               {(summary?.totalEtbBalance ?? members.reduce((sum, m) => sum + (m.etbBalance ?? 0), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
-            <span className="text-[10px] text-emerald-300 font-semibold">ETB</span>
+            <span className="text-[11px] text-emerald-300 font-semibold">ETB</span>
           </div>
+          <p className="text-xs text-slate-500 mt-1">Liquid member balances</p>
         </div>
 
-        {/* Total Platform Total Assets (USD & ETB) */}
+        {/* Total ETB Assets */}
         <div className="bg-slate-900/80 border border-slate-800 p-4 rounded-2xl relative overflow-hidden group">
           <div className="absolute top-0 right-0 p-3 opacity-10 group-hover:opacity-20 transition-opacity">
-            <Wallet className="w-16 h-16 text-purple-400" />
+            <Wallet className="w-16 h-16 text-amber-400" />
           </div>
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Assets (USD / ETB)</p>
-          <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-xl lg:text-2xl font-bold text-purple-400 tracking-tight font-mono">
-              ${(summary?.totalUsdAssets ?? summary?.totalPlatformAssets ?? members.reduce((sum, m) => sum + (m.usdTotalAssets ?? ((m.usdBalance ?? m.balance ?? 0) + (m.usdFrozenBalance ?? m.frozenBalance ?? 0))), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
-            <span className="text-[11px] text-slate-400 font-medium">USDT</span>
-          </div>
-          <div className="flex items-baseline gap-1.5 mt-1">
-            <span className="text-sm font-bold text-emerald-400 font-mono">
+          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total ETB Assets</p>
+          <div className="flex items-baseline gap-1.5 mt-2">
+            <span className="text-xl lg:text-2xl font-bold text-amber-300 tracking-tight font-mono">
               {(summary?.totalEtbAssets ?? members.reduce((sum, m) => sum + (m.etbTotalAssets ?? ((m.etbBalance ?? 0) + (m.etbFrozenBalance ?? 0))), 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
-            <span className="text-[10px] text-emerald-300 font-semibold">ETB</span>
+            <span className="text-[11px] text-amber-200 font-semibold">ETB</span>
           </div>
+          <p className="text-xs text-slate-500 mt-1">Available + frozen ETB</p>
         </div>
       </div>
 
-      {/* VIP Tier Badges Distribution (USD & ETB) */}
-      {(summary?.vipDistribution || summary?.etbVipDistribution) && (
-        <div className="bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl space-y-2.5 text-xs">
-          {summary?.vipDistribution && (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-slate-400 font-semibold uppercase tracking-wider flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-amber-400" />
-                USD VIP Tiers:
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[1, 2, 3, 4, 5, 6].map((lvl) => {
-                  const count = (summary.vipDistribution as any)[`vip${lvl}`] || 0;
-                  if (lvl === 6 && count === 0) return null;
-                  return (
-                    <span key={lvl} className="bg-slate-800/90 text-slate-200 border border-slate-700 px-2.5 py-1 rounded-lg">
-                      VIP {lvl}: <strong className="text-amber-400 font-bold ml-1">{count}</strong>
-                    </span>
-                  );
-                })}
-              </div>
+      {/* ETB VIP Tier Badges Distribution */}
+      {summary?.etbVipDistribution && (
+        <div className="bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-emerald-300 font-semibold uppercase tracking-wider flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-emerald-400" />
+              ETB VIP Tiers:
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[1, 2, 3, 4, 5].map((lvl) => (
+                <span key={lvl} className="bg-emerald-950/50 text-emerald-200 border border-emerald-700/50 px-2.5 py-1 rounded-lg">
+                  ETB V{lvl}: <strong className="text-emerald-400 font-bold ml-1">{(summary.etbVipDistribution as any)[`vip${lvl}`] || 0}</strong>
+                </span>
+              ))}
             </div>
-          )}
-
-          {summary?.etbVipDistribution && (
-            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-800/70">
-              <span className="text-emerald-300 font-semibold uppercase tracking-wider flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-emerald-400" />
-                ETB VIP Tiers:
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[1, 2, 3, 4, 5].map((lvl) => (
-                  <span key={lvl} className="bg-emerald-950/50 text-emerald-200 border border-emerald-700/50 px-2.5 py-1 rounded-lg">
-                    ETB V{lvl}: <strong className="text-emerald-400 font-bold ml-1">{(summary.etbVipDistribution as any)[`vip${lvl}`] || 0}</strong>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+          </div>
         </div>
       )}
 
@@ -651,27 +579,6 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Currency Workspace filter */}
-          <div className="flex items-center gap-1 bg-slate-950/80 border border-slate-700 p-1 rounded-xl text-xs">
-            {(['ALL', 'USD', 'ETB'] as const).map((cur) => (
-              <button
-                key={cur}
-                onClick={() => setCurrencyFilter(cur)}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
-                  currencyFilter === cur
-                    ? cur === 'ETB'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : cur === 'USD'
-                      ? 'bg-blue-500 text-white'
-                      : 'bg-amber-400 text-slate-950'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {cur}
-              </button>
-            ))}
-          </div>
-
           {/* Status filter */}
           <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-700 px-3 py-1.5 rounded-xl text-xs">
             <Filter className="w-3.5 h-3.5 text-slate-400" />
@@ -683,28 +590,27 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
             >
               <option value="all" className="bg-slate-900 text-white">All Statuses</option>
               <option value="active" className="bg-slate-900 text-white">Active Only</option>
-              <option value="paused" className="bg-slate-900 text-white">Income Paused</option>
+              <option value="paused" className="bg-slate-900 text-white">ETB Income Paused</option>
               <option value="suspended" className="bg-slate-900 text-white">Suspended</option>
               <option value="frozen" className="bg-slate-900 text-white">Frozen</option>
             </select>
           </div>
 
-          {/* VIP filter */}
+          {/* ETB VIP filter */}
           <div className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-700 px-3 py-1.5 rounded-xl text-xs">
-            <Award className="w-3.5 h-3.5 text-amber-400" />
+            <Award className="w-3.5 h-3.5 text-emerald-400" />
             <select
               id="member-filter-vip"
               value={vipFilter}
               onChange={(e) => setVipFilter(e.target.value)}
               className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="all" className="bg-slate-900 text-white">All USD VIPs</option>
-              <option value="1" className="bg-slate-900 text-white">VIP 1</option>
-              <option value="2" className="bg-slate-900 text-white">VIP 2</option>
-              <option value="3" className="bg-slate-900 text-white">VIP 3</option>
-              <option value="4" className="bg-slate-900 text-white">VIP 4</option>
-              <option value="5" className="bg-slate-900 text-white">VIP 5</option>
-              <option value="6" className="bg-slate-900 text-white">VIP 6</option>
+              <option value="all" className="bg-slate-900 text-white">All ETB VIPs</option>
+              <option value="1" className="bg-slate-900 text-white">ETB VIP 1</option>
+              <option value="2" className="bg-slate-900 text-white">ETB VIP 2</option>
+              <option value="3" className="bg-slate-900 text-white">ETB VIP 3</option>
+              <option value="4" className="bg-slate-900 text-white">ETB VIP 4</option>
+              <option value="5" className="bg-slate-900 text-white">ETB VIP 5</option>
             </select>
           </div>
 
@@ -717,12 +623,11 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
               onChange={(e) => setSortBy(e.target.value as any)}
               className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="balance_desc" className="bg-slate-900 text-white">USD Balance: High to Low</option>
               <option value="etb_balance_desc" className="bg-slate-900 text-white">ETB Balance: High to Low</option>
-              <option value="balance_asc" className="bg-slate-900 text-white">USD Balance: Low to High</option>
+              <option value="etb_balance_asc" className="bg-slate-900 text-white">ETB Balance: Low to High</option>
               <option value="created_desc" className="bg-slate-900 text-white">Registered: Newest First</option>
               <option value="created_asc" className="bg-slate-900 text-white">Registered: Oldest First</option>
-              <option value="vip_desc" className="bg-slate-900 text-white">VIP Tier: Highest First</option>
+              <option value="vip_desc" className="bg-slate-900 text-white">ETB VIP Tier: Highest First</option>
               <option value="name_asc" className="bg-slate-900 text-white">Username: A-Z</option>
             </select>
           </div>
@@ -772,7 +677,6 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                 {filteredMembers.map((member) => {
                   const isSuspended = member.status === 'suspended';
                   const isFrozen = member.status === 'frozen';
-                  const isPaused = member.isIncomePaused;
 
                   return (
                     <tr
@@ -809,17 +713,12 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                         </div>
                       </td>
 
-                      {/* VIP Level (USD & ETB) */}
+                      {/* VIP Level (ETB) */}
                       <td className="py-3.5 px-4">
-                        <div className="flex flex-col gap-1 items-start">
-                          <span className="inline-flex items-center gap-1 bg-amber-500/10 border border-amber-500/30 text-amber-300 px-2 py-0.5 rounded-lg text-[11px] font-semibold">
-                            <Award className="w-3 h-3 text-amber-400" />
-                            USD VIP {member.vipLevel || 1}
-                          </span>
-                          <span className="inline-flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-2 py-0.5 rounded-lg text-[11px] font-semibold">
-                            ETB VIP {member.etbVipLevel || 1}
-                          </span>
-                        </div>
+                        <span className="inline-flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-2 py-0.5 rounded-lg text-[11px] font-semibold">
+                          <Award className="w-3 h-3 text-emerald-400" />
+                          ETB VIP {member.etbVipLevel || 1}
+                        </span>
                       </td>
 
                       {/* Status */}
@@ -842,31 +741,18 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                             </span>
                           )}
 
-                          {isPaused && (
+                          {member.isEtbIncomePaused && (
                             <div className="flex items-center gap-1 text-[10px] text-amber-400 font-normal">
                               <AlertTriangle className="w-3 h-3 shrink-0" />
-                              <span>USD Paused</span>
-                            </div>
-                          )}
-                          {member.isEtbIncomePaused && (
-                            <div className="flex items-center gap-1 text-[10px] text-slate-400 font-normal">
                               <span>ETB &lt; 2,000</span>
                             </div>
                           )}
                         </div>
                       </td>
 
-                      {/* Available Balance (USD & ETB) */}
+                      {/* Available Balance (ETB) */}
                       <td className="py-3.5 px-4 text-right">
-                        <div className="font-bold text-xs text-amber-300 font-mono">
-                          ${(member.usdBalance ?? member.balance ?? 0).toFixed(2)} <span className="text-[10px] text-slate-400">USDT</span>
-                        </div>
-                        {(member.usdFrozenBalance ?? member.frozenBalance ?? 0) > 0 && (
-                          <div className="text-[10px] text-purple-400 font-mono">
-                            +${(member.usdFrozenBalance ?? member.frozenBalance ?? 0).toFixed(2)} lock
-                          </div>
-                        )}
-                        <div className="font-bold text-xs text-emerald-400 font-mono mt-0.5">
+                        <div className="font-bold text-xs text-emerald-400 font-mono">
                           {(member.etbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-[10px] text-emerald-300/80">ETB</span>
                         </div>
                         {(member.etbFrozenBalance ?? 0) > 0 && (
@@ -876,12 +762,9 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                         )}
                       </td>
 
-                      {/* Total Assets (USD & ETB) */}
+                      {/* Total Assets (ETB) */}
                       <td className="py-3.5 px-4 text-right">
-                        <div className="font-bold text-xs text-white font-mono">
-                          ${(member.usdTotalAssets ?? ((member.usdBalance ?? member.balance ?? 0) + (member.usdFrozenBalance ?? member.frozenBalance ?? 0))).toFixed(2)} USDT
-                        </div>
-                        <div className="font-bold text-xs text-emerald-300 font-mono mt-0.5">
+                        <div className="font-bold text-xs text-emerald-300 font-mono">
                           {(member.etbTotalAssets ?? ((member.etbBalance ?? 0) + (member.etbFrozenBalance ?? 0))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
                         </div>
                       </td>
@@ -982,7 +865,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                   <div className="flex items-center gap-2">
                     <h3 className="text-lg font-bold text-white">{detailData.user.username}</h3>
                     <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs px-2 py-0.5 rounded-full font-semibold">
-                      VIP {detailData.user.vipLevel || 1}
+                      ETB VIP {detailData.user.etbVipLevel || 1}
                     </span>
                     {detailData.user.status === 'suspended' ? (
                       <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs px-2 py-0.5 rounded-full">
@@ -1090,81 +973,40 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-6">
               {detailTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* Independent Dual-Currency Wallets */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {/* System A - USD Wallet */}
-                    <div className="p-4 rounded-2xl bg-slate-950/70 border border-amber-500/30 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-amber-300 uppercase tracking-wider">
-                          System A • USD (USDT) Wallet
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold">
-                          USD VIP {detailData.user.vipLevel || 1}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">USD Available</p>
-                          <p className="text-lg font-bold text-amber-400 font-mono mt-0.5">
-                            ${(detailData.user.usdBalance ?? detailData.user.balance ?? 0).toFixed(2)}
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">USD Frozen</p>
-                          <p className="text-lg font-bold text-purple-400 font-mono mt-0.5">
-                            ${(detailData.user.usdFrozenBalance ?? detailData.user.frozenBalance ?? 0).toFixed(2)}
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">USD Total Assets</p>
-                          <p className="text-base font-bold text-white font-mono mt-0.5">
-                            ${(detailData.user.usdTotalAssets ?? ((detailData.user.usdBalance ?? detailData.user.balance ?? 0) + (detailData.user.usdFrozenBalance ?? detailData.user.frozenBalance ?? 0))).toFixed(2)}
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">USD VIP Profit</p>
-                          <p className="text-base font-bold text-amber-300 font-mono mt-0.5">
-                            +${(detailData.user.usdTotalVipProfit ?? detailData.user.totalVipProfit ?? 0).toFixed(2)}
-                          </p>
-                        </div>
-                      </div>
+                  {/* ETB Wallet Summary */}
+                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/30 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-emerald-300 uppercase tracking-wider">
+                        Ethiopian Birr (ETB) Wallet
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                        ETB VIP {detailData.user.etbVipLevel || 1}
+                      </span>
                     </div>
-
-                    {/* System B - ETB Wallet */}
-                    <div className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/30 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-emerald-300 uppercase tracking-wider">
-                          System B • Ethiopian Birr (ETB) Wallet
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-                          ETB VIP {detailData.user.etbVipLevel || 1}
-                        </span>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
+                        <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Available</p>
+                        <p className="text-lg font-bold text-emerald-400 font-mono mt-0.5">
+                          {(detailData.user.etbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                        </p>
                       </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Available</p>
-                          <p className="text-lg font-bold text-emerald-400 font-mono mt-0.5">
-                            {(detailData.user.etbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Frozen</p>
-                          <p className="text-lg font-bold text-purple-400 font-mono mt-0.5">
-                            {(detailData.user.etbFrozenBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Total Assets</p>
-                          <p className="text-base font-bold text-white font-mono mt-0.5">
-                            {(detailData.user.etbTotalAssets ?? ((detailData.user.etbBalance ?? 0) + (detailData.user.etbFrozenBalance ?? 0))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
-                          </p>
-                        </div>
-                        <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
-                          <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB VIP Profit</p>
-                          <p className="text-base font-bold text-emerald-300 font-mono mt-0.5">
-                            +{(detailData.user.etbTotalVipProfit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
-                          </p>
-                        </div>
+                      <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
+                        <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Frozen</p>
+                        <p className="text-lg font-bold text-purple-400 font-mono mt-0.5">
+                          {(detailData.user.etbFrozenBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                        </p>
+                      </div>
+                      <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
+                        <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB Total Assets</p>
+                        <p className="text-base font-bold text-white font-mono mt-0.5">
+                          {(detailData.user.etbTotalAssets ?? ((detailData.user.etbBalance ?? 0) + (detailData.user.etbFrozenBalance ?? 0))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                        </p>
+                      </div>
+                      <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
+                        <p className="text-[10px] text-slate-400 uppercase font-semibold">ETB VIP Profit</p>
+                        <p className="text-base font-bold text-emerald-300 font-mono mt-0.5">
+                          +{(detailData.user.etbTotalVipProfit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -1190,10 +1032,8 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-800/60">
-                        <span className="text-slate-400">Active Workspace:</span>
-                        <span className={`font-bold ${detailData.user.activeCurrency === 'ETB' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                          {detailData.user.activeCurrency === 'ETB' ? 'Ethiopian Birr (ETB)' : 'USD / USDT (Crypto)'}
-                        </span>
+                        <span className="text-slate-400">Currency System:</span>
+                        <span className="font-bold text-emerald-400">Ethiopian Birr (ETB Only)</span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-800/60">
                         <span className="text-slate-400">Current Password (Admin Reference):</span>
@@ -1206,15 +1046,9 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                         <span className="font-mono text-slate-200">{detailData.user.referredBy || 'None (Direct Platform)'}</span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-800/60">
-                        <span className="text-slate-400">USD / ETB Yield Status:</span>
-                        <span className="font-semibold">
-                          <span className={detailData.user.isIncomePaused ? 'text-amber-400' : 'text-emerald-400'}>
-                            USD {detailData.user.isIncomePaused ? 'PAUSED' : 'ACTIVE'}
-                          </span>
-                          {' • '}
-                          <span className={detailData.user.isEtbIncomePaused ? 'text-amber-400' : 'text-emerald-400'}>
-                            ETB {detailData.user.isEtbIncomePaused ? 'PAUSED' : 'ACTIVE'}
-                          </span>
+                        <span className="text-slate-400">ETB Yield Status:</span>
+                        <span className={`font-semibold ${detailData.user.isEtbIncomePaused ? 'text-amber-400' : 'text-emerald-400'}`}>
+                          {detailData.user.isEtbIncomePaused ? 'PAUSED' : 'ACTIVE'}
                         </span>
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-800/60">
@@ -1237,33 +1071,16 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
               {detailTab === 'transactions' && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                    <span>Transparent financial ledger for {detailData.user.username}</span>
-                    <div className="flex items-center gap-1.5">
-                      {(['ALL', 'USD', 'ETB'] as const).map((cur) => (
-                        <button
-                          key={cur}
-                          onClick={() => setDetailTxCurrencyFilter(cur)}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                            detailTxCurrencyFilter === cur
-                              ? 'bg-amber-400 text-slate-950'
-                              : 'bg-slate-800 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {cur}
-                        </button>
-                      ))}
-                    </div>
+                    <span>ETB financial ledger for {detailData.user.username}</span>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">ETB ONLY</span>
                   </div>
 
                   {(() => {
-                    const filteredTx = detailData.transactions.filter((tx) => {
-                      const txCur = tx.currency === 'ETB' ? 'ETB' : 'USD';
-                      return detailTxCurrencyFilter === 'ALL' || txCur === detailTxCurrencyFilter;
-                    });
+                    const filteredTx = detailData.transactions.filter((tx) => tx.currency === 'ETB');
                     if (filteredTx.length === 0) {
                       return (
                         <div className="p-8 text-center text-slate-500 bg-slate-950/40 rounded-xl border border-slate-800">
-                          No transaction history found for this filter.
+                          No ETB transaction history found.
                         </div>
                       );
                     }
@@ -1272,10 +1089,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                         {filteredTx.map((tx) => {
                           const isAdminAction = tx.adminAction || tx.category === 'admin_credit' || tx.category === 'admin_debit' || tx.id.includes('TXN-ADM');
                           const isCredit = tx.type === 'deposit' || tx.type === 'vip_profit' || tx.type === 'team_commission' || tx.type === 'task_commission' || tx.type === 'task_reward' || tx.type === 'daily_income' || tx.adminAction === 'credit';
-                          const isEtb = tx.currency === 'ETB';
-                          const formattedAmt = isEtb
-                            ? `${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-                            : `$${tx.amount.toFixed(2)} USDT`;
+                          const formattedAmt = `${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`;
 
                           return (
                             <div
@@ -1299,8 +1113,8 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                                 <div>
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-semibold text-white">{tx.title}</span>
-                                    <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${isEtb ? 'bg-emerald-500/20 text-emerald-300' : 'bg-blue-500/20 text-blue-300'}`}>
-                                      {isEtb ? 'ETB' : 'USD'}
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded font-bold bg-emerald-500/20 text-emerald-300">
+                                      ETB
                                     </span>
                                     {isAdminAction && (
                                       <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] px-1.5 py-0.2 rounded font-semibold">
@@ -1364,37 +1178,34 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-[450px] overflow-y-auto pr-1">
-                      {detailData.incomeRecords.map((inc) => {
-                        const isEtb = inc.currency === 'ETB';
-                        return (
-                          <div
-                            key={inc.id}
-                            className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-center justify-between"
-                          >
-                            <div>
-                              <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
-                                <span>{inc.ticketName}</span>
-                                <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${isEtb ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                                  {isEtb ? 'ETB' : 'USD'} VIP {inc.vipLevel} ({(inc.dailyRate * 100).toFixed(1)}%)
-                                </span>
-                              </div>
-                              <p className="text-slate-400 text-[11px] mt-0.5">{inc.notes || 'VIP Yield credited'}</p>
-                              <p className="text-[10px] text-slate-500 font-mono mt-1">
-                                TX: {inc.transactionId} • {new Date(inc.timestamp).toLocaleString()}
-                              </p>
-                            </div>
-
-                            <div className="text-right">
-                              <div className={`font-bold font-mono text-sm ${isEtb ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                +{isEtb ? `${inc.incomeAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB` : `$${inc.incomeAmount.toFixed(2)} USDT`}
-                              </div>
-                              <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-semibold uppercase">
-                                {inc.status}
+                      {detailData.incomeRecords.filter((inc) => inc.currency === 'ETB').map((inc) => (
+                        <div
+                          key={inc.id}
+                          className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl text-xs flex items-center justify-between"
+                        >
+                          <div>
+                            <div className="font-semibold text-white flex items-center gap-2 flex-wrap">
+                              <span>{inc.ticketName}</span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-emerald-500/20 text-emerald-300">
+                                ETB VIP {inc.vipLevel} ({(inc.dailyRate * 100).toFixed(1)}%)
                               </span>
                             </div>
+                            <p className="text-slate-400 text-[11px] mt-0.5">{inc.notes || 'ETB VIP Yield credited'}</p>
+                            <p className="text-[10px] text-slate-500 font-mono mt-1">
+                              TX: {inc.transactionId} • {new Date(inc.timestamp).toLocaleString()}
+                            </p>
                           </div>
-                        );
-                      })}
+
+                          <div className="text-right">
+                            <div className="font-bold font-mono text-sm text-emerald-400">
+                              +{inc.incomeAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                            </div>
+                            <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-semibold uppercase">
+                              {inc.status}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1425,7 +1236,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                               <span className="text-slate-400">x{p.quantity}</span>
                             </div>
                             <div className="text-[11px] text-slate-400 mt-0.5">
-                              Principal: <strong>${p.totalAmount.toFixed(2)}</strong> • Profit Yield: <strong className="text-amber-400">+${(p.profitAmount ?? 0).toFixed(2)}</strong>
+                              Principal: <strong>{p.totalAmount.toLocaleString()} ETB</strong> • Profit Yield: <strong className="text-emerald-400">+{(p.profitAmount ?? 0).toLocaleString()} ETB</strong>
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono mt-1">
                               Order #{p.id} • Purchased: {new Date(p.createdAt || (p as any).purchasedAt || Date.now()).toLocaleString()}
@@ -1491,7 +1302,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
 
                           <div className="text-right">
                             <div className="font-mono text-emerald-400 font-semibold">
-                              ${r.balance.toFixed(2)} USDT
+                              {Number(r.balance || 0).toLocaleString()} ETB
                             </div>
                             <span
                               className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
@@ -1560,33 +1371,12 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
             </div>
 
             <form onSubmit={handleBalanceSubmit} className="p-5 space-y-4 text-xs">
-              {/* Target Currency System Selector (Strict USD vs ETB Isolation) */}
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1.5">Target Wallet System</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setBalanceCurrency('USD')}
-                    className={`py-2 px-3 rounded-xl font-bold transition-all border ${
-                      balanceCurrency === 'USD'
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
-                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
-                    }`}
-                  >
-                    System A • USD (USDT)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBalanceCurrency('ETB')}
-                    className={`py-2 px-3 rounded-xl font-bold transition-all border ${
-                      balanceCurrency === 'ETB'
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
-                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
-                    }`}
-                  >
-                    System B • Ethiopian Birr (ETB)
-                  </button>
-                </div>
+              {/* ETB Wallet Indicator */}
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
+                <span className="text-emerald-300 font-bold">Target Wallet System</span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 font-mono font-bold text-[11px]">
+                  Ethiopian Birr (ETB)
+                </span>
               </div>
 
               {/* Action Toggle (Add vs Deduct) */}
@@ -1627,22 +1417,18 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                 </div>
               </div>
 
-              {/* Current Balances Reference */}
+              {/* Current ETB Balances Reference */}
               <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
-                  <span className="text-slate-400 block text-[11px]">Current {balanceCurrency} Available</span>
-                  <span className={`font-bold text-sm font-mono ${balanceCurrency === 'ETB' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {balanceCurrency === 'ETB'
-                      ? `${(balanceTargetUser.etbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-                      : `$${(balanceTargetUser.usdBalance ?? balanceTargetUser.balance ?? 0).toFixed(2)} USDT`}
+                  <span className="text-slate-400 block text-[11px]">Current ETB Available</span>
+                  <span className="font-bold text-sm font-mono text-emerald-400">
+                    {(balanceTargetUser.etbBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-slate-400 block text-[11px]">{balanceCurrency} Total Assets</span>
+                  <span className="text-slate-400 block text-[11px]">ETB Total Assets</span>
                   <span className="text-white font-bold text-sm font-mono">
-                    {balanceCurrency === 'ETB'
-                      ? `${(balanceTargetUser.etbTotalAssets ?? ((balanceTargetUser.etbBalance ?? 0) + (balanceTargetUser.etbFrozenBalance ?? 0))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-                      : `$${(balanceTargetUser.usdTotalAssets ?? ((balanceTargetUser.usdBalance ?? balanceTargetUser.balance ?? 0) + (balanceTargetUser.usdFrozenBalance ?? balanceTargetUser.frozenBalance ?? 0))).toFixed(2)} USDT`}
+                    {(balanceTargetUser.etbTotalAssets ?? ((balanceTargetUser.etbBalance ?? 0) + (balanceTargetUser.etbFrozenBalance ?? 0))).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
                   </span>
                 </div>
               </div>
@@ -1650,43 +1436,39 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
               {/* Amount Input */}
               <div>
                 <label className="block text-slate-300 font-semibold mb-1.5">
-                  Adjustment Amount ({balanceCurrency === 'ETB' ? 'ETB' : 'USDT'})
+                  Adjustment Amount (ETB)
                 </label>
                 <div className="relative">
-                  <DollarSign className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Coins className="w-4 h-4 text-emerald-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="number"
                     step="0.01"
                     min="0.01"
-                    placeholder={balanceCurrency === 'ETB' ? 'e.g. 5000.00' : 'e.g. 50.00'}
+                    placeholder="e.g. 5000.00"
                     value={balanceAmount}
                     onChange={(e) => setBalanceAmount(e.target.value)}
                     required
-                    className="w-full pl-9 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
+                    className="w-full pl-9 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                   />
                 </div>
 
                 {/* Quick Presets */}
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">
                   <span className="text-slate-500 text-[10px]">Presets:</span>
-                  {(balanceCurrency === 'ETB' ? [2000, 5000, 10000, 50000, 100000] : [10, 30, 50, 100, 500]).map((amt) => (
+                  {[2000, 5000, 10000, 50000, 100000].map((amt) => (
                     <button
                       key={amt}
                       type="button"
                       onClick={() => setBalanceAmount(String(amt))}
                       className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-mono text-[10px]"
                     >
-                      +{balanceCurrency === 'ETB' ? `${amt.toLocaleString()} ETB` : `$${amt}`}
+                      +{amt.toLocaleString()} ETB
                     </button>
                   ))}
                   {balanceAction === 'deduct' && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setBalanceAmount(
-                          String(balanceCurrency === 'ETB' ? (balanceTargetUser.etbBalance ?? 0) : (balanceTargetUser.usdBalance ?? balanceTargetUser.balance ?? 0))
-                        )
-                      }
+                      onClick={() => setBalanceAmount(String(balanceTargetUser.etbBalance ?? 0))}
                       className="px-2 py-0.5 bg-rose-900/50 hover:bg-rose-800 text-rose-300 rounded font-mono text-[10px]"
                     >
                       Max Available
@@ -1736,24 +1518,20 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
 
               {/* Projected Result Preview */}
               {parseFloat(balanceAmount) > 0 && (() => {
-                const base = balanceCurrency === 'ETB'
-                  ? (balanceTargetUser.etbBalance ?? 0)
-                  : (balanceTargetUser.usdBalance ?? balanceTargetUser.balance ?? 0);
+                const base = balanceTargetUser.etbBalance ?? 0;
                 const projected = balanceAction === 'add'
                   ? base + parseFloat(balanceAmount)
                   : Math.max(0, base - parseFloat(balanceAmount));
                 return (
                   <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 text-[11px] space-y-1">
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Projected New {balanceCurrency} Balance:</span>
-                      <span className="font-bold text-amber-400 font-mono">
-                        {balanceCurrency === 'ETB'
-                          ? `${projected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-                          : `$${projected.toFixed(2)} USDT`}
+                      <span className="text-slate-400">Projected New ETB Balance:</span>
+                      <span className="font-bold text-emerald-400 font-mono">
+                        {projected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
                       </span>
                     </div>
                     <p className="text-slate-500 text-[10px]">
-                      Strictly updates {balanceCurrency} wallet only without touching the other currency wallet.
+                      Recorded permanently in the member&apos;s ETB ledger with audit details.
                     </p>
                   </div>
                 );
@@ -1924,48 +1702,18 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
             </div>
 
             <form onSubmit={handleStatusSubmit} className="p-5 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
-              {/* Account Status & Active Workspace */}
+              {/* Account Status & ETB VIP Override */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1.5">Account Status</label>
                   <select
                     value={statusValue}
                     onChange={(e) => setStatusValue(e.target.value as any)}
-                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="active">Active (Allowed to login & claim)</option>
+                    <option value="active">Active (Allowed to login &amp; claim)</option>
                     <option value="suspended">Suspended (Login blocked)</option>
                     <option value="frozen">Frozen (Audit lock)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1.5">Default Workspace Currency</label>
-                  <select
-                    value={activeCurrencyValue}
-                    onChange={(e) => setActiveCurrencyValue(e.target.value as CurrencyCode)}
-                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold focus:outline-none focus:border-amber-500"
-                  >
-                    <option value="USD">System A • USD (USDT)</option>
-                    <option value="ETB">System B • Ethiopian Birr (ETB)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Independent USD & ETB VIP Level Overrides */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1.5">USD VIP Tier Level</label>
-                  <select
-                    value={vipLevelValue}
-                    onChange={(e) => setVipLevelValue(parseInt(e.target.value, 10))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-amber-300 font-semibold focus:outline-none focus:border-amber-500"
-                  >
-                    <option value="1">USD VIP 1 ($10–$499 • 1.9%)</option>
-                    <option value="2">USD VIP 2 ($500–$1,999 • 2.5%)</option>
-                    <option value="3">USD VIP 3 ($2,000–$4,999 • 3.0%)</option>
-                    <option value="4">USD VIP 4 ($5,000–$20,000 • 4.0%)</option>
-                    <option value="5">USD VIP 5 ($20,000–$50,000 • 5.0%)</option>
-                    <option value="6">USD VIP 6 ($50,000–$500,000 • 6.0%)</option>
                   </select>
                 </div>
                 <div>
@@ -1973,7 +1721,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                   <select
                     value={etbVipLevelValue}
                     onChange={(e) => setEtbVipLevelValue(parseInt(e.target.value, 10))}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold focus:outline-none focus:border-emerald-500"
                   >
                     <option value="1">ETB VIP 1 (2,000–100,000 ETB • 2.0%)</option>
                     <option value="2">ETB VIP 2 (100,000–250,000 ETB • 2.5%)</option>
@@ -1984,70 +1732,42 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                 </div>
               </div>
 
-              {/* USD & ETB Income Pause Switches */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-amber-300">USD Yield Status</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsIncomePausedValue(!isIncomePausedValue)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
-                        isIncomePausedValue
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      }`}
-                    >
-                      {isIncomePausedValue ? 'PAUSED' : 'ACTIVE'}
-                    </button>
-                  </div>
-                  {isIncomePausedValue && (
-                    <input
-                      type="text"
-                      value={incomePauseReasonValue}
-                      onChange={(e) => setIncomePauseReasonValue(e.target.value)}
-                      placeholder="USD pause reason..."
-                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-slate-200 text-[11px]"
-                    />
-                  )}
+              {/* ETB Income Pause Switch */}
+              <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-emerald-300">ETB Daily Yield Status</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsEtbIncomePausedValue(!isEtbIncomePausedValue)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                      isEtbIncomePausedValue
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    }`}
+                  >
+                    {isEtbIncomePausedValue ? 'PAUSED' : 'ACTIVE'}
+                  </button>
                 </div>
-
-                <div className="bg-slate-950 p-3 rounded-xl border border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-emerald-300">ETB Yield Status</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsEtbIncomePausedValue(!isEtbIncomePausedValue)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
-                        isEtbIncomePausedValue
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      }`}
-                    >
-                      {isEtbIncomePausedValue ? 'PAUSED' : 'ACTIVE'}
-                    </button>
-                  </div>
-                  {isEtbIncomePausedValue && (
-                    <input
-                      type="text"
-                      value={etbIncomePauseReasonValue}
-                      onChange={(e) => setEtbIncomePauseReasonValue(e.target.value)}
-                      placeholder="ETB pause reason..."
-                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-slate-200 text-[11px]"
-                    />
-                  )}
-                </div>
+                {isEtbIncomePausedValue && (
+                  <input
+                    type="text"
+                    value={etbIncomePauseReasonValue}
+                    onChange={(e) => setEtbIncomePauseReasonValue(e.target.value)}
+                    placeholder="ETB pause reason..."
+                    className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-slate-200 text-[11px]"
+                  />
+                )}
               </div>
 
               {/* Contact & Bank Details */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Crypto Wallet / Bank Details</label>
+                  <label className="block text-slate-300 font-semibold mb-1">Ethiopian Bank Account Details</label>
                   <input
                     type="text"
                     value={walletAddressValue}
                     onChange={(e) => setWalletAddressValue(e.target.value)}
-                    placeholder="e.g. TRC20 wallet or CBE 1000..."
+                    placeholder="e.g. CBE 1000..."
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 font-mono text-xs"
                   />
                 </div>
@@ -2171,44 +1891,15 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                 </div>
               </div>
 
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Account Currency System *</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCurrency('USD');
-                      setNewInitialBalance('100');
-                    }}
-                    className={`py-2 px-3 rounded-xl font-bold border ${
-                      newCurrency === 'USD'
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                        : 'bg-slate-950 text-slate-400 border-slate-800'
-                    }`}
-                  >
-                    System A • USD (USDT)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCurrency('ETB');
-                      setNewInitialBalance('2000');
-                    }}
-                    className={`py-2 px-3 rounded-xl font-bold border ${
-                      newCurrency === 'ETB'
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                        : 'bg-slate-950 text-slate-400 border-slate-800'
-                    }`}
-                  >
-                    System B • Ethiopian Birr (ETB)
-                  </button>
-                </div>
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
+                <span className="text-emerald-300 font-semibold">Account Currency</span>
+                <span className="font-mono font-bold text-emerald-200 text-[11px]">Ethiopian Birr (ETB Only)</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">
-                    Initial Balance ({newCurrency === 'ETB' ? 'ETB' : 'USDT'})
+                    Initial Balance (ETB)
                   </label>
                   <input
                     type="number"
@@ -2219,38 +1910,20 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-emerald-400 font-bold font-mono text-xs"
                   />
                 </div>
-                {newCurrency === 'ETB' ? (
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">ETB VIP Tier Level</label>
-                    <select
-                      value={newEtbVipLevel}
-                      onChange={(e) => setNewEtbVipLevel(parseInt(e.target.value, 10))}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold text-xs"
-                    >
-                      <option value="1">ETB VIP 1: 2,000–100,000 ETB (2.0%)</option>
-                      <option value="2">ETB VIP 2: 100,000–250,000 ETB (2.5%)</option>
-                      <option value="3">ETB VIP 3: 250,000–500,000 ETB (3.0%)</option>
-                      <option value="4">ETB VIP 4: 500,000–2,000,000 ETB (4.0%)</option>
-                      <option value="5">ETB VIP 5: 2,000,000–5,000,000 ETB (5.0%)</option>
-                    </select>
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1">USD VIP Tier Level</label>
-                    <select
-                      value={newVipLevel}
-                      onChange={(e) => setNewVipLevel(parseInt(e.target.value, 10))}
-                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-amber-300 font-semibold text-xs"
-                    >
-                      <option value="1">VIP 1: $10–$499 — 1.9% Daily Yield</option>
-                      <option value="2">VIP 2: $500–$1,999 — 2.5% Daily Yield (3 Direct)</option>
-                      <option value="3">VIP 3: $2,000–$4,999 — 3.0% Daily Yield (5 Direct)</option>
-                      <option value="4">VIP 4: $5,000–$20,000 — 4.0% Daily Yield (10 Direct)</option>
-                      <option value="5">VIP 5: $20,000–$50,000 — 5.0% Daily Yield (20 Direct)</option>
-                      <option value="6">VIP 6: $50,000–$500,000 — 6.0% Daily Yield (50 Direct)</option>
-                    </select>
-                  </div>
-                )}
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">ETB VIP Tier Level</label>
+                  <select
+                    value={newEtbVipLevel}
+                    onChange={(e) => setNewEtbVipLevel(parseInt(e.target.value, 10))}
+                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold text-xs"
+                  >
+                    <option value="1">ETB VIP 1: 2,000–100,000 ETB (2.0%)</option>
+                    <option value="2">ETB VIP 2: 100,000–250,000 ETB (2.5%)</option>
+                    <option value="3">ETB VIP 3: 250,000–500,000 ETB (3.0%)</option>
+                    <option value="4">ETB VIP 4: 500,000–2,000,000 ETB (4.0%)</option>
+                    <option value="5">ETB VIP 5: 2,000,000–5,000,000 ETB (5.0%)</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

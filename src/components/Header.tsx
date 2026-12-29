@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, Headphones } from 'lucide-react';
-import { User, TabType, CurrencyCode } from '../types';
+import { User, TabType } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
+import { MngBrandMark } from './MngBrandMark';
 
 interface HeaderProps {
   user: User | null;
@@ -10,7 +11,7 @@ interface HeaderProps {
   onOpenVIPModal?: () => void;
   onOpenLanguageModal: () => void;
   onOpenCustomerService?: () => void;
-  onSwitchCurrency?: (currency: CurrencyCode) => void;
+  onOpenAuthModal?: (mode: 'login' | 'register') => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -20,7 +21,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenVIPModal,
   onOpenLanguageModal,
   onOpenCustomerService,
-  onSwitchCurrency
+  onOpenAuthModal
 }) => {
   const [utcTime, setUtcTime] = useState('');
   const { t, currentLanguageOption } = useLanguage();
@@ -39,15 +40,13 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const isHomePage = currentTab === 'home';
-  const activeCurrency: CurrencyCode = user?.activeCurrency === 'ETB' ? 'ETB' : 'USD';
-  const isEtb = activeCurrency === 'ETB';
-  const displayVipLevel = isEtb ? (user?.etbVipLevel ?? 1) : (user?.vipLevel ?? 1);
-  const displayBalance = isEtb ? (user?.etbBalance ?? 0) : (user?.usdBalance ?? user?.balance ?? 0);
+  const displayVipLevel = user?.etbVipLevel ?? 1;
+  const displayBalance = user?.etbBalance ?? 0;
 
   const getTabTitle = () => {
     switch (currentTab) {
       case 'grab':
-        return isEtb ? 'ETB VIP Grab' : 'VIP Exclusive Grab';
+        return 'ETB VIP Grab';
       case 'task':
         return t('task.title', 'Task Center');
       case 'finance':
@@ -60,131 +59,96 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header id="app-header" className="sticky top-0 z-30 bg-[#0a0a0d]/95 backdrop-blur-md border-b border-neutral-800/80 px-3 py-2.5">
-      <div className="max-w-md mx-auto flex items-center justify-between gap-1.5">
-        {/* Left Side: Brand Logo ONLY on Home Page */}
+    <header
+      id="app-header"
+      className="sticky top-0 z-30 bg-[#080a0f]/92 backdrop-blur-xl border-b border-white/[0.07] px-3 py-2.5"
+    >
+      <div className="max-w-md mx-auto flex items-center justify-between gap-2">
+        {/* Left: MNG MUSIC Brand Mark on Home, or Tab Title */}
         {isHomePage ? (
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-red-700 to-amber-900 border border-amber-500/70 flex items-center justify-center shadow-lg shadow-red-950/40 shrink-0">
-              <span className="font-extrabold text-amber-300 text-xs tracking-tighter">JB</span>
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-col">
-                <div className="flex items-baseline leading-none">
-                  <span className="font-black text-xs text-red-600 tracking-tight">HBO</span>
-                  <span className="font-extrabold text-xs text-[#E5A93C] tracking-wide ml-1">JAMBASE</span>
-                </div>
-                <div className="flex items-center gap-1 my-0.5">
-                  <div className="h-[0.5px] w-2.5 bg-[#E5A93C]/60"></div>
-                  <span className="font-bold text-[7px] text-[#E5A93C] tracking-[0.18em] leading-none">MUSIC</span>
-                  <div className="h-[0.5px] w-2.5 bg-[#E5A93C]/60"></div>
-                </div>
+          <div className="flex flex-col min-w-0">
+            <MngBrandMark size="xs" showWordmark={true} className="text-[13px]" />
+            {utcTime && (
+              <div className="flex items-center gap-1 text-[9px] font-mono tabular-nums text-[#8d96a8] leading-none mt-1 pl-[38px]">
+                <Clock size={8} className="text-[#D8B268] shrink-0" />
+                <span className="truncate">{utcTime}</span>
               </div>
-              {utcTime && (
-                <div className="flex items-center gap-1 text-[8px] font-mono text-neutral-400 leading-none mt-0.5">
-                  <Clock size={8} className="text-[#E5A93C]" />
-                  <span>{utcTime}</span>
-                </div>
-              )}
-            </div>
+            )}
           </div>
         ) : (
-          /* Non-Home Pages: Shows Tab Title */
-          <div className="flex items-center gap-2">
-            <div className="text-left">
-              <h2 className="text-sm font-extrabold text-white tracking-wide">{getTabTitle()}</h2>
-              {utcTime && (
-                <div className="flex items-center gap-1 text-[10px] font-mono text-neutral-400">
-                  <Clock size={9} className="text-amber-400" />
-                  <span>{utcTime}</span>
-                </div>
-              )}
-            </div>
+          <div className="text-left min-w-0">
+            <h2 className="font-display text-sm font-bold text-[#F7F3EA] tracking-wide truncate">
+              {getTabTitle()}
+            </h2>
+            {utcTime && (
+              <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#8d96a8]">
+                <Clock size={9} className="text-[#D8B268]" />
+                <span>{utcTime}</span>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Right Side: Currency Toggle, VIP Level, Language Switcher, Balance, Support */}
-        <div className="flex items-center gap-1 shrink-0">
-          {/* Compact Independent USD | ETB Workspace Switcher */}
-          {onSwitchCurrency && (
-            <div
-              className="flex items-center p-0.5 rounded-lg bg-neutral-900 border border-neutral-800 text-[9px] font-black"
-              title="Switch Independent Currency System (USD or ETB)"
+        {/* Right: ETB VIP Tier / Balance (signed in) or Sign In / Register (guest), Language, Support */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {user ? (
+            <button
+              onClick={onOpenVIPModal}
+              className="px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors whitespace-nowrap shrink-0 bg-emerald-950/70 border-emerald-500/45 text-emerald-300 hover:border-emerald-400"
             >
-              <button
-                type="button"
-                id="header-currency-usd-btn"
-                onClick={() => onSwitchCurrency('USD')}
-                className={`px-1.5 py-0.5 rounded-md transition-colors ${
-                  !isEtb ? 'bg-[#DC2626] text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                USD
-              </button>
-              <button
-                type="button"
-                id="header-currency-etb-btn"
-                onClick={() => onSwitchCurrency('ETB')}
-                className={`px-1.5 py-0.5 rounded-md transition-colors ${
-                  isEtb ? 'bg-emerald-600 text-white' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                ETB
-              </button>
-            </div>
+              ETB V{displayVipLevel}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenAuthModal?.('login')}
+              className="px-2.5 py-1 rounded-lg mng-gold-surface text-[10px] font-extrabold transition-opacity hover:opacity-95 whitespace-nowrap shrink-0"
+            >
+              Sign In
+            </button>
           )}
 
-          {/* VIP Level Badge */}
-          <button
-            onClick={onOpenVIPModal}
-            className={`px-1.5 py-1 rounded-lg border text-[10px] font-bold transition-colors whitespace-nowrap ${
-              isEtb
-                ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300 hover:border-emerald-400'
-                : 'bg-[#3b080b] border-[#E5A93C]/60 text-[#E5A93C] hover:border-[#E5A93C]'
-            }`}
-          >
-            {isEtb ? `ETB V${displayVipLevel}` : `VIP ${displayVipLevel}`}
-          </button>
-
-          {/* Language Selector Button */}
           <button
             id="language-selector-btn"
             onClick={onOpenLanguageModal}
             title="Switch Language"
-            className="flex items-center gap-0.5 px-1.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700/70 hover:border-amber-400/50 text-[10px] font-semibold text-neutral-200 transition-colors"
+            className="flex items-center justify-center w-7 h-7 rounded-lg bg-[#121622] border border-white/[0.08] hover:border-[#D8B268]/45 transition-colors shrink-0"
           >
-            <span className="text-xs">{currentLanguageOption.flag}</span>
+            <span className="text-xs leading-none">{currentLanguageOption.flag}</span>
           </button>
 
-          {/* Active Wallet Balance Pill */}
-          <div
-            onClick={onOpenVIPModal}
-            className={`cursor-pointer flex items-center gap-0.5 px-2 py-1 rounded-lg bg-neutral-900 border text-[11px] font-bold transition-colors whitespace-nowrap ${
-              isEtb
-                ? 'border-emerald-600/60 text-emerald-300 hover:border-emerald-400'
-                : 'border-neutral-700/60 text-[#E5A93C] hover:border-amber-400/50'
-            }`}
-            title={isEtb ? 'Active: Ethiopian Birr (ETB) Wallet' : 'Active: USD / USDT Wallet'}
-          >
-            {!isEtb && <span>$</span>}
-            <span>
-              {displayBalance.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-              })}
-            </span>
-            <span className="text-[9px] text-neutral-400">{isEtb ? 'ETB' : 'USDT'}</span>
-          </div>
+          {user ? (
+            <button
+              type="button"
+              onClick={onOpenVIPModal}
+              className="cursor-pointer flex items-center gap-1 px-2 py-1 rounded-lg bg-[#121622] border border-emerald-500/35 text-emerald-300 hover:border-emerald-400 text-[10px] font-mono font-bold tabular-nums transition-colors whitespace-nowrap shrink-0"
+              title="Ethiopian Birr (ETB) Wallet Balance"
+            >
+              <span>
+                {displayBalance.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })}
+              </span>
+              <span className="text-[8px] font-sans text-emerald-400/90">ETB</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenAuthModal?.('register')}
+              className="px-2.5 py-1 rounded-lg bg-[#121622] border border-[#D8B268]/40 text-[#F0D395] hover:border-[#D8B268] text-[10px] font-bold transition-colors whitespace-nowrap shrink-0"
+            >
+              Register
+            </button>
+          )}
 
-          {/* 24/7 VIP Customer Support / Service Button with Red Notification Dot */}
           <button
             id="customer-support-header-btn"
             onClick={onOpenCustomerService || onOpenNotifications}
             title="Customer Support"
-            className="relative w-7 h-7 rounded-full bg-neutral-900 border border-neutral-700 hover:border-amber-400/50 flex items-center justify-center text-neutral-300 hover:text-amber-300 transition-colors shrink-0"
+            className="w-7 h-7 rounded-lg bg-[#121622] border border-white/[0.08] hover:border-[#D8B268]/50 flex items-center justify-center text-[#D8B268] hover:text-[#F0D395] transition-colors shrink-0"
           >
             <Headphones size={13} />
-            <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"></span>
           </button>
         </div>
       </div>
