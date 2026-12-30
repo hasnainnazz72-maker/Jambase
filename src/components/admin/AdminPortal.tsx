@@ -114,7 +114,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   const [noticeContent, setNoticeContent] = useState('');
 
   // Telegram support form
-  const [telegramUsername, setTelegramUsername] = useState('@Camila85260');
+  const [telegramUsername, setTelegramUsername] = useState('');
 
   // Ticket create form
   const [showAddTicket, setShowAddTicket] = useState(false);
@@ -706,15 +706,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
           </div>
         )}
 
-        {/* Top KPI Metrics Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+        {/* Top Fresh-Launch KPI Metrics Row */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
             <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span>Total Members</span>
-              <Users size={16} className="text-[#E5A93C]" />
+              <span>Total Users</span>
+              <Users size={15} className="text-[#E5A93C]" />
             </div>
-            <div className="text-2xl font-black text-white mt-1.5">{overview?.totalUsers || 1}</div>
-            <span className="text-[10px] text-neutral-500 font-mono">Platform registered</span>
+            <div className="text-2xl font-black text-white mt-1.5 font-mono tabular-nums">
+              {overview?.totalUsers ?? 0}
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">Registered</span>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
+            <div className="flex items-center justify-between text-emerald-300 text-xs font-semibold">
+              <span>Active Users</span>
+              <Activity size={15} className="text-emerald-400" />
+            </div>
+            <div className="text-2xl font-black text-emerald-300 mt-1.5 font-mono tabular-nums">
+              {overview?.totalActiveMembers ?? 0}
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">Active accounts</span>
           </div>
 
           <div
@@ -726,14 +739,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             }`}
           >
             <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span className="flex items-center gap-1 text-amber-300">
+              <span className="flex items-center gap-1">
                 {(overview?.pendingDeposits || 0) > 0 && <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />}
-                Pending Recharge
+                Total Deposits
               </span>
-              <ArrowDownLeft size={16} className="text-amber-400" />
+              <ArrowDownLeft size={15} className="text-amber-400" />
             </div>
-            <div className="text-2xl font-black text-amber-400 mt-1.5">{overview?.pendingDeposits || 0}</div>
-            <span className="text-[10px] text-neutral-500 font-mono">CBE ETB queue</span>
+            <div className="text-2xl font-black text-white mt-1.5 font-mono tabular-nums">
+              {overview?.totalDeposits ?? 0}
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">Pending: {overview?.pendingDeposits ?? 0}</span>
           </div>
 
           <div
@@ -745,11 +760,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             }`}
           >
             <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span>Pending Payouts</span>
-              <Clock size={16} className="text-amber-400" />
+              <span>Total Withdrawals</span>
+              <Clock size={15} className="text-amber-400" />
             </div>
-            <div className="text-2xl font-black text-amber-400 mt-1.5">{overview?.pendingWithdrawals || 0}</div>
-            <span className="text-[10px] text-neutral-500 font-mono">Ethiopian local bank</span>
+            <div className="text-2xl font-black text-white mt-1.5 font-mono tabular-nums">
+              {overview?.totalWithdrawals ?? 0}
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">Pending: {overview?.pendingWithdrawals ?? 0}</span>
+          </div>
+
+          <div
+            onClick={() => setActiveTab('referrals')}
+            className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80 hover:border-purple-500/40 transition-all cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
+              <span>Referral Rewards</span>
+              <ShieldCheck size={15} className="text-purple-400" />
+            </div>
+            <div className="text-xl font-black text-purple-300 mt-1.5 font-mono tabular-nums truncate">
+              {(overview?.totalReferralRewards ?? 0).toLocaleString()} ETB
+            </div>
+            <span className="text-[10px] text-neutral-500 font-mono">
+              Referrals: {overview?.validReferrals ?? 0}/{overview?.totalReferrals ?? 0}
+            </span>
           </div>
 
           <div
@@ -760,27 +793,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             className="p-4 rounded-2xl bg-[#11131a] border border-emerald-500/25 hover:border-emerald-500/50 transition-all cursor-pointer"
           >
             <div className="flex items-center justify-between text-emerald-300 text-xs font-semibold">
-              <span>ETB Treasury</span>
-              <Coins size={16} className="text-emerald-400" />
+              <span>ETB Transactions</span>
+              <Coins size={15} className="text-emerald-400" />
             </div>
-            <div className="text-xl font-black text-emerald-300 mt-1.5 font-mono truncate">
-              {(overview?.totalEtbBalance || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+            <div className="text-2xl font-black text-emerald-300 mt-1.5 font-mono tabular-nums">
+              {overview?.totalEtbTransactions ?? 0}
             </div>
-            <span className="text-[10px] text-neutral-500 font-mono">
-              Assets: {(overview?.totalEtbAssets || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
-            </span>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-[#11131a] border border-neutral-800/80">
-            <div className="flex items-center justify-between text-neutral-400 text-xs font-semibold">
-              <span>Valid Referrals</span>
-              <ShieldCheck size={16} className="text-purple-400" />
-            </div>
-            <div className="text-2xl font-black text-purple-300 mt-1.5">
-              {overview?.validReferrals || 0}/{overview?.totalReferrals || 0}
-            </div>
-            <span className="text-[10px] text-neutral-500 font-mono">
-              Tickets: {overview?.activeTickets || 0}/{overview?.totalTickets || 0}
+            <span className="text-[10px] text-neutral-500 font-mono truncate block">
+              Treasury: {(overview?.totalEtbAssets ?? 0).toLocaleString()} ETB
             </span>
           </div>
         </div>
@@ -926,11 +946,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 space-y-1 font-mono text-[11px]">
                   <div className="flex justify-between">
                     <span className="text-neutral-400">Acct #:</span>
-                    <span className="text-amber-300 font-bold">{etbReport?.cbeBankInfo?.accountNumber || '1000707299577'}</span>
+                    <span className="text-amber-300 font-bold">{etbReport?.cbeBankInfo?.accountNumber || overview?.cbeBankInfo?.accountNumber || 'CONFIGURE_IN_ENV'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">Holder:</span>
-                    <span className="text-white font-bold">{etbReport?.cbeBankInfo?.accountHolder || 'Riyad Adam'}</span>
+                    <span className="text-white font-bold">{etbReport?.cbeBankInfo?.accountHolder || overview?.cbeBankInfo?.accountHolder || 'CONFIGURE_IN_ENV'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">Min Deposit:</span>
@@ -1083,7 +1103,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 <div className="p-3.5 rounded-xl bg-black/50 border border-neutral-800 text-[11px] text-neutral-400 space-y-1">
                   <div className="font-bold text-emerald-300">ETB-Only Banking Policy Active</div>
                   <p>
-                    All deposits are processed via Commercial Bank of Ethiopia (CBE 1000707299577 — Riyad Adam) and all withdrawals are disbursed exclusively to Ethiopian local bank accounts.
+                    All deposits are processed via Ethiopian local banking using the credentials configured in environment variables (CBE_ACCOUNT_NUMBER / CBE_ACCOUNT_HOLDER), and all withdrawals are disbursed exclusively to Ethiopian local bank accounts.
                   </p>
                 </div>
               </div>
@@ -1582,7 +1602,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                   required
                   value={telegramUsername}
                   onChange={(e) => setTelegramUsername(e.target.value)}
-                  placeholder="@Camila85260"
+                  placeholder="@your_support_handle"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-neutral-800 text-xs text-white font-mono"
                 />
               </div>
@@ -1619,7 +1639,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 </div>
                 <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
                   <div className="text-neutral-400">Min CBE Deposit</div>
-                  <div className="text-white font-bold mt-0.5">{(currencyConfig?.etbMinDeposit ?? overview?.currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB (CBE 1000707299577)</div>
+                  <div className="text-white font-bold mt-0.5">{(currencyConfig?.etbMinDeposit ?? overview?.currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB (Local Bank)</div>
                 </div>
                 <div className="p-3 rounded-xl bg-black/50 border border-neutral-850">
                   <div className="text-neutral-400">Min ETB Withdrawal</div>

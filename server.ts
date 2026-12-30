@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import crypto from 'crypto';
@@ -5,7 +6,6 @@ import { createServer as createViteServer } from 'vite';
 import {
   VIP_TIERS,
   ETB_VIP_TIERS,
-  ETB_CBE_BANK_INFO,
   ETHIOPIAN_BANKS,
   DEFAULT_CURRENCY_CONFIG,
   INITIAL_CATEGORIES,
@@ -35,9 +35,33 @@ import {
   verifyPostDeployment,
   getVerificationStatus
 } from './src/server/deployGuard';
+import { getPublicBankConfig } from './src/server/dbPaths';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
+const APP_URL = (process.env.APP_URL || process.env.PUBLIC_BASE_URL || '').trim();
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+app.set('trust proxy', 1);
+
+if (ALLOWED_ORIGINS.length > 0) {
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Admin-Token');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    next();
+  });
+}
 
 app.use(express.json({ limit: '64mb' }));
 app.use(express.urlencoded({ extended: true, limit: '64mb' }));
@@ -1043,7 +1067,13 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', time: new Date().toISOString(), platform: 'MNG MUSIC', currency: 'ETB' });
+  res.json({
+    status: 'ok',
+    time: new Date().toISOString(),
+    platform: 'MNG MUSIC',
+    currency: 'ETB',
+    appUrl: APP_URL || undefined
+  });
 });
 
 // GET Current User Profile & Synchronized State
@@ -1062,13 +1092,13 @@ app.get('/api/vip-tiers', (_req, res) => {
   return res.json(ETB_VIP_TIERS);
 });
 
-// GET ETB Currency Configuration & Official CBE Bank Info (Public Read-Only)
+// GET ETB Currency Configuration & Official Bank Info (Public Read-Only)
 app.get('/api/currency-config', (_req, res) => {
   res.json({
     success: true,
     currency: 'ETB',
     etbVipTiers: ETB_VIP_TIERS,
-    cbeBankInfo: ETB_CBE_BANK_INFO,
+    cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     ethiopianBanks: ETHIOPIAN_BANKS,
     config: { ...currencyConfig, etbCryptoWithdrawEnabled: false }
   });
@@ -1528,7 +1558,7 @@ app.get('/api/finance', (req, res) => {
   res.json({
     user,
     currencyConfig: { ...currencyConfig, etbCryptoWithdrawEnabled: false },
-    cbeBankInfo: ETB_CBE_BANK_INFO,
+    cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     ethiopianBanks: ETHIOPIAN_BANKS,
     transactions: userTx,
     withdrawals: userWd,
@@ -1598,7 +1628,8 @@ app.post('/api/finance/deposit', (req, res) => {
 
   const depAmount = parseFloat(amount);
   const cleanSlip = (paymentSlipUrl || '').trim();
-  const minEtbDep = currencyConfig.etbMinDeposit || ETB_CBE_BANK_INFO.minDeposit || 2000;
+  const activeBankInfo = getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
+  const minEtbDep = currencyConfig.etbMinDeposit || activeBankInfo.minDeposit || 2000;
   if (isNaN(depAmount) || depAmount < minEtbDep) {
     return res.status(400).json({
       error: `Minimum ETB deposit amount is ${minEtbDep.toLocaleString()} ETB (ETB VIP 1 minimum).`
@@ -1639,9 +1670,9 @@ app.post('/api/finance/deposit', (req, res) => {
     amount: depAmount,
     currency: 'ETB',
     network: 'CBE Bank Transfer',
-    bankName: ETB_CBE_BANK_INFO.bankName,
-    accountHolder: ETB_CBE_BANK_INFO.accountHolder,
-    accountNumber: ETB_CBE_BANK_INFO.accountNumber,
+    bankName: activeBankInfo.bankName,
+    accountHolder: activeBankInfo.accountHolder,
+    accountNumber: activeBankInfo.accountNumber,
     referenceNumber: cleanRef,
     depositDate: cleanDate,
     paymentSlipUrl: cleanSlip,
@@ -2325,8 +2356,11 @@ app.get('/api/support/telegram', (req, res) => {
 // ==========================================
 // ADMIN CREDENTIALS & TOKEN SESSIONS
 // ==========================================
-const ADMIN_USERNAME = 'admin';
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'JamBase#VIP2026!Adm99x$Secure';
+if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_PASSWORD) {
+  console.warn('[Security] ADMIN_PASSWORD is not set in environment variables. Please configure ADMIN_PASSWORD in .env before public launch.');
+}
 const activeAdminSessions = new Set<string>();
 
 /**
@@ -2543,6 +2577,18 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     };
   });
 
+  const etbTransactionsList = transactions.filter(t => t.currency === 'ETB');
+  const referralTaskCommissionsTotal = taskCommissions
+    .filter(tc => tc.currency === 'ETB')
+    .reduce((sum, tc) => sum + (tc.commissionAmount || 0), 0);
+  const referralMilestoneRewardsTotal = etbTransactionsList
+    .filter(t => (t.type === 'task_reward' || t.category === 'task_reward') && t.status === 'completed')
+    .reduce((sum, t) => sum + (t.amount || 0), 0);
+  const totalReferralRewards = Number((referralTaskCommissionsTotal + referralMilestoneRewardsTotal).toFixed(2));
+  const totalReferralRewardsCount =
+    taskCommissions.filter(tc => tc.currency === 'ETB').length +
+    etbTransactionsList.filter(t => (t.type === 'task_reward' || t.category === 'task_reward') && t.status === 'completed').length;
+
   const totalEtbBalance = Number(allUsersList.reduce((sum, u) => sum + (u.etbBalance || 0), 0).toFixed(2));
   const totalEtbAssets = Number(allUsersList.reduce((sum, u) => sum + ((u.etbBalance || 0) + (u.etbFrozenBalance || 0)), 0).toFixed(2));
 
@@ -2562,11 +2608,15 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     rejectedDeposits: rejectedDepositsCount,
     totalReferrals: referrals.length,
     validReferrals: referrals.filter(r => r.isValid).length,
+    totalReferralRewards,
+    totalReferralRewardsCount,
+    totalEtbTransactions: etbTransactionsList.length,
     totalPlatformBalance: totalEtbBalance,
     totalPlatformAssets: totalEtbAssets,
     totalEtbBalance,
     totalEtbAssets,
     currencyConfig: { ...currencyConfig, etbCryptoWithdrawEnabled: false },
+    cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     withdrawalsList: enrichedWithdrawals,
     depositsList: enrichedDeposits,
     referralsList: referrals,
@@ -3485,13 +3535,15 @@ app.post('/api/admin/referrals/:id/toggle-valid', requireAdminAuth, (req, res) =
     ref.disqualifiedReason = undefined;
   }
 
-  recalculateUserState(PRIMARY_USER_ID);
+  if ((ref as any).uplineId && users[(ref as any).uplineId]) {
+    recalculateUserState((ref as any).uplineId);
+  }
   persistDb(`Admin Referral Validity Toggle: ${ref.username} (Valid: ${ref.isValid})`);
 
   res.json({
     success: true,
     referral: ref,
-    user: users[PRIMARY_USER_ID]
+    user: (ref as any).uplineId ? users[(ref as any).uplineId] : undefined
   });
 });
 
@@ -3551,7 +3603,7 @@ app.get('/api/admin/currency-config', requireAdminAuth, (req, res) => {
   res.json({
     success: true,
     config: currencyConfig,
-    cbeBankInfo: ETB_CBE_BANK_INFO,
+    cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     etbVipTiers: ETB_VIP_TIERS,
     usdVipTiers: VIP_TIERS
   });
@@ -3651,7 +3703,7 @@ app.get('/api/admin/reports/etb', requireAdminAuth, (req, res) => {
     success: true,
     generatedAt: new Date().toISOString(),
     config: currencyConfig,
-    cbeBankInfo: ETB_CBE_BANK_INFO,
+    cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     totals: {
       totalEtbAvailable,
       totalEtbFrozen,
@@ -3823,7 +3875,9 @@ app.post('/api/admin/backups/restore', requireAdminAuth, (req, res) => {
 
   // Refresh active in-memory pointers
   syncMemoryPointers();
-  recalculateUserState(PRIMARY_USER_ID);
+  for (const uid of Object.keys(users)) {
+    recalculateUserState(uid);
+  }
 
   res.json({
     success: true,
@@ -3841,7 +3895,7 @@ app.get('/api/admin/backups/verify-integrity', requireAdminAuth, (req, res) => {
 app.get('/api/admin/backups/export', requireAdminAuth, (req, res) => {
   const fullDb = dbManager.exportData();
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Content-Disposition', `attachment; filename=jambase_backup_${new Date().toISOString().slice(0, 10)}.json`);
+  res.setHeader('Content-Disposition', `attachment; filename=mng_music_backup_${new Date().toISOString().slice(0, 10)}.json`);
   res.json(fullDb);
 });
 
@@ -3859,7 +3913,9 @@ app.post('/api/admin/backups/import', requireAdminAuth, (req, res) => {
 
   // Refresh active in-memory pointers
   syncMemoryPointers();
-  recalculateUserState(PRIMARY_USER_ID);
+  for (const uid of Object.keys(users)) {
+    recalculateUserState(uid);
+  }
 
   res.json({
     success: true,
@@ -4012,7 +4068,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`JAMBASE server running on http://0.0.0.0:${PORT}`);
+    console.log(`MNG MUSIC server running on http://0.0.0.0:${PORT}`);
   });
 }
 

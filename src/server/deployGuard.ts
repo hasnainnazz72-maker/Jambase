@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { User, Transaction } from '../types';
+import { getDataDir, getBackupsDir, getDbFilePath, getManifestFilePath, getVerificationFilePath } from './dbPaths';
 
 export interface MemberBalanceSnapshot {
   userId: string;
@@ -53,11 +54,11 @@ export interface PostDeploymentVerificationReport {
   currentTotalEtb?: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
-const DB_FILE = path.join(DATA_DIR, 'database.json');
-const MANIFEST_FILE = path.join(DATA_DIR, 'pre_deployment_manifest.json');
-const VERIFICATION_FILE = path.join(DATA_DIR, 'post_deployment_verification.json');
+const DATA_DIR = getDataDir();
+const BACKUPS_DIR = getBackupsDir();
+const DB_FILE = getDbFilePath();
+const MANIFEST_FILE = getManifestFilePath();
+const VERIFICATION_FILE = getVerificationFilePath();
 
 // Ensure directories exist
 if (!fs.existsSync(DATA_DIR)) {

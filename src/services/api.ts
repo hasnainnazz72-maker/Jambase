@@ -152,6 +152,9 @@ export interface AdminOverviewResponse {
   rejectedDeposits?: number;
   totalReferrals: number;
   validReferrals: number;
+  totalReferralRewards?: number;
+  totalReferralRewardsCount?: number;
+  totalEtbTransactions?: number;
   totalPlatformBalance?: number;
   totalPlatformAssets?: number;
   totalUsdBalance?: number;
@@ -159,6 +162,13 @@ export interface AdminOverviewResponse {
   totalEtbBalance?: number;
   totalEtbAssets?: number;
   currencyConfig?: PlatformCurrencyConfig;
+  cbeBankInfo?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+    isConfigured?: boolean;
+  };
   withdrawalsList: WithdrawalRequest[];
   depositsList: DepositRequest[];
   referralsList: ReferralMember[];

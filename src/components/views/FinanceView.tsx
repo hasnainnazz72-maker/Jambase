@@ -489,32 +489,42 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <div>
                   <span className="text-[10px] uppercase font-bold text-neutral-400 block">Account Number</span>
                   <span className="font-mono font-black text-emerald-300 text-base tracking-wider select-all">
-                    {cbeInfo.accountNumber}
+                    {cbeInfo.accountNumber && cbeInfo.accountNumber !== 'CONFIGURE_IN_ENV'
+                      ? cbeInfo.accountNumber
+                      : 'Not configured yet'}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(cbeInfo.accountNumber, 'cbe-acct')}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1 shrink-0"
-                >
-                  {copiedKey === 'cbe-acct' ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedKey === 'cbe-acct' ? 'Copied' : 'Copy'}
-                </button>
+                {cbeInfo.accountNumber && cbeInfo.accountNumber !== 'CONFIGURE_IN_ENV' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(cbeInfo.accountNumber, 'cbe-acct')}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey === 'cbe-acct' ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === 'cbe-acct' ? 'Copied' : 'Copy'}
+                  </button>
+                )}
               </div>
 
               <div className="p-3 rounded-2xl bg-black/50 border border-neutral-800 flex items-center justify-between gap-2">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-neutral-400 block">Account Holder</span>
-                  <span className="font-extrabold text-white text-sm">{cbeInfo.accountHolder}</span>
+                  <span className="font-extrabold text-white text-sm">
+                    {cbeInfo.accountHolder && cbeInfo.accountHolder !== 'CONFIGURE_IN_ENV'
+                      ? cbeInfo.accountHolder
+                      : 'Configure in server .env'}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(cbeInfo.accountHolder, 'cbe-holder')}
-                  className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-bold flex items-center gap-1 shrink-0"
-                >
-                  {copiedKey === 'cbe-holder' ? <Check size={14} /> : <Copy size={14} />}
-                  Copy
-                </button>
+                {cbeInfo.accountHolder && cbeInfo.accountHolder !== 'CONFIGURE_IN_ENV' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(cbeInfo.accountHolder, 'cbe-holder')}
+                    className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-bold flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey === 'cbe-holder' ? <Check size={14} /> : <Copy size={14} />}
+                    Copy
+                  </button>
+                )}
               </div>
             </div>
 

@@ -20,11 +20,10 @@ import {
 import {
   INITIAL_CATEGORIES,
   INITIAL_ARTISTS,
-  INITIAL_TICKETS,
-  INITIAL_TASKS,
   INITIAL_NOTICES,
   DEFAULT_CURRENCY_CONFIG
 } from '../data/seedData';
+import { getDataDir, getBackupsDir, getDbFilePath, getEnvTelegramConfig } from './dbPaths';
 
 export interface PlatformDatabaseSchema {
   version: number;
@@ -107,9 +106,9 @@ export interface DatabaseIntegrityReport {
   backupCount: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
-const DB_FILE = path.join(DATA_DIR, 'database.json');
+const DATA_DIR = getDataDir();
+const BACKUPS_DIR = getBackupsDir();
+const DB_FILE = getDbFilePath();
 const MAX_BACKUP_RETENTION = 50;
 
 // Ensure directories exist
@@ -120,98 +119,32 @@ if (!fs.existsSync(BACKUPS_DIR)) {
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 }
 
-// Initial Primary User Seed definition (used ONLY if no database exists)
-const PRIMARY_USER_ID = 'usr-main-777';
-const todayInitialUtc = new Date().toISOString().slice(0, 10);
-
+/**
+ * Clean fresh-launch database schema:
+ * 0 users, 0 active users, 0 deposits, 0 withdrawals, 0 referrals,
+ * 0 transactions, 0 tickets, 0 activity logs.
+ * Legacy archive in `data/` is never deleted or modified.
+ */
 const getInitialSeedDatabase = (): PlatformDatabaseSchema => {
-  const seedUser: User = {
-    id: PRIMARY_USER_ID,
-    username: 'VIP_StarMusician',
-    email: 'star@mngmusic.vip',
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80',
-    phone: '+251911000777',
-    etbBalance: 2500.0,
-    etbFrozenBalance: 0.0,
-    etbTotalAssets: 2500.0,
-    etbVipLevel: 1,
-    activeCurrency: 'ETB',
-    balance: 2500.0,
-    frozenBalance: 0.0,
-    totalAssets: 2500.0,
-    vipLevel: 1,
-    referralCode: 'MNG888',
-    validDirectMembersCount: 0,
-    totalTeamMembersCount: 0,
-    totalTeamDeposit: 0.0,
-    isIncomePaused: false,
-    isEtbIncomePaused: false,
-    autoCompound: true,
-    totalEarnedIncome: 0.0,
-    totalVipProfit: 0.0,
-    totalTeamCommission: 0.0,
-    todayVipProfit: 0.0,
-    todayTeamCommission: 0.0,
-    todayTicketIncome: 0.0,
-    todayConcertIncome: 0.0,
-    todayFinancialIncome: 0.0,
-    recordExpenditure: 0.0,
-    concertExpenditure: 0.0,
-    financialExpenditure: 0.0,
-    dailyTicketDate: todayInitialUtc,
-    dailyTicketStartingBalance: 2500.0,
-    dailyTicketSpent: 0.0,
-    createdAt: new Date().toISOString(),
-    isAdmin: true
-  };
-
-  const seedReferrals: ReferralMember[] = [];
-  const seedPurchases: TicketPurchase[] = [];
-  const seedIncomeRecords: IncomeRecord[] = [];
-  const seedTransactions: Transaction[] = [
-    {
-      id: 'TXN-DEP-901',
-      userId: PRIMARY_USER_ID,
-      type: 'deposit',
-      category: 'deposit',
-      amount: 2500,
-      currency: 'ETB',
-      status: 'completed',
-      title: 'CBE Bank Deposit',
-      description: 'Initial ETB balance via Commercial Bank of Ethiopia (CBE)',
-      txHash: 'CBE-TX-90184201',
-      createdAt: new Date(Date.now() - 2 * 86400000).toISOString()
-    }
-  ];
-  const seedWithdrawals: WithdrawalRequest[] = [];
-  const seedDeposits: DepositRequest[] = [];
-  const allSeedUsers: Record<string, User> = {
-    [PRIMARY_USER_ID]: seedUser
-  };
-
   return {
-    version: 2,
+    version: 3,
     lastUpdated: new Date().toISOString(),
-    users: allSeedUsers,
-    referrals: seedReferrals,
-    purchases: seedPurchases,
-    incomeRecords: seedIncomeRecords,
+    users: {},
+    referrals: [],
+    purchases: [],
+    incomeRecords: [],
     taskCommissions: [],
-    transactions: seedTransactions,
-    withdrawals: seedWithdrawals,
-    deposits: seedDeposits,
-    tickets: [...INITIAL_TICKETS],
+    transactions: [],
+    withdrawals: [],
+    deposits: [],
+    tickets: [],
     categories: [...INITIAL_CATEGORIES],
     artists: [...INITIAL_ARTISTS],
     notices: [...INITIAL_NOTICES],
-    userTasks: {
-      [PRIMARY_USER_ID]: JSON.parse(JSON.stringify(INITIAL_TASKS))
-    },
-    currencyConfig: { ...DEFAULT_CURRENCY_CONFIG },
-    telegramSupportConfig: {
-      username: '@Camila85260',
-      link: 'https://t.me/Camila85260'
-    },
+    userTasks: {},
+    auditLogs: [],
+    currencyConfig: { ...DEFAULT_CURRENCY_CONFIG, etbCryptoWithdrawEnabled: false },
+    telegramSupportConfig: getEnvTelegramConfig(),
     metadata: {
       systemName: 'MNG MUSIC Platform Database (ETB Only)',
       totalBackupsGenerated: 0,
@@ -293,9 +226,9 @@ class DatabaseManager {
             }
           }
 
-          // Ensure default tickets, categories, artists, and notices exist (non-destructive)
-          if (!parsed.tickets || parsed.tickets.length === 0) {
-            parsed.tickets = [...INITIAL_TICKETS];
+          // Ensure reference arrays exist without re-inserting cleared tickets
+          if (!Array.isArray(parsed.tickets)) {
+            parsed.tickets = [];
             needsSave = true;
           }
           if (!parsed.categories || parsed.categories.length === 0) {
@@ -306,7 +239,7 @@ class DatabaseManager {
             parsed.artists = [...INITIAL_ARTISTS];
             needsSave = true;
           }
-          if (!parsed.notices || parsed.notices.length === 0) {
+          if (!Array.isArray(parsed.notices) || parsed.notices.length === 0) {
             parsed.notices = [...INITIAL_NOTICES];
             needsSave = true;
           }

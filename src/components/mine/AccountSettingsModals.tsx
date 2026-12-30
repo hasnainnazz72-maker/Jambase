@@ -206,7 +206,7 @@ export const AccountSettingsModal: React.FC<AccountModalProps> = ({
                   type="text"
                   value={walletAddress}
                   onChange={(e) => setWalletAddress(e.target.value)}
-                  placeholder="e.g. 1000707299577"
+                  placeholder="Enter your bank account number"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-white font-mono text-[11px] focus:outline-none focus:border-[#d8b268]"
                 />
               </div>

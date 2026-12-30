@@ -384,7 +384,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                     </div>
                     <div>
                       <span className="text-neutral-500">Recipient: </span>
-                      <strong className="text-white">{dep.accountHolder || 'Riyad Adam'}</strong>
+                      <strong className="text-white">{dep.accountHolder || 'Configured Bank Holder'}</strong>
                       {dep.accountNumber && <span className="font-mono text-neutral-400 ml-1">({dep.accountNumber})</span>}
                     </div>
                     {dep.depositDate && (

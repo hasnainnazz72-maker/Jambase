@@ -513,17 +513,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {filteredTickets.length === 0 ? (
           <div className="rounded-2xl mng-card p-8 text-center space-y-2">
             <TicketIcon size={24} className="text-[#D8B268]/60 mx-auto" />
-            <p className="text-xs font-semibold text-[#F7F3EA]">No matching events found</p>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategory('all');
-                setSearchQuery('');
-              }}
-              className="text-xs text-[#D8B268] hover:text-[#F0D395] font-semibold"
-            >
-              Reset Filters
-            </button>
+            {safeTickets.length === 0 ? (
+              <>
+                <p className="text-xs font-semibold text-[#F7F3EA]">Fresh Launch — No Events Published Yet</p>
+                <p className="text-[11px] text-[#9BA3B4]">
+                  New VIP concert passes will appear here once published from the Admin Console.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-semibold text-[#F7F3EA]">No matching events found</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('all');
+                    setSearchQuery('');
+                  }}
+                  className="text-xs text-[#D8B268] hover:text-[#F0D395] font-semibold"
+                >
+                  Reset Filters
+                </button>
+              </>
+            )}
           </div>
         ) : ticketLayout === 'grid' ? (
           <div className="grid grid-cols-2 gap-3">

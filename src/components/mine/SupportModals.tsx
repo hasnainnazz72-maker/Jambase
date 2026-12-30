@@ -44,8 +44,8 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [copiedTg, setCopiedTg] = useState(false);
 
   const [telegramConfig, setTelegramConfig] = useState({
-    username: '@Camila85260',
-    link: 'https://t.me/Camila85260',
+    username: '',
+    link: '',
     channelUsername: '',
     channelLink: ''
   });
@@ -61,8 +61,8 @@ export const SupportModal: React.FC<SupportModalProps> = ({
         .then(data => {
           if (data.telegram) {
             setTelegramConfig({
-              username: data.telegram.username || '@Camila85260',
-              link: data.telegram.link || 'https://t.me/Camila85260',
+              username: data.telegram.username || '',
+              link: data.telegram.link || '',
               channelUsername: data.telegram.channelUsername || '',
               channelLink: data.telegram.channelLink || ''
             });

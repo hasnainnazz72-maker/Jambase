@@ -138,8 +138,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
 
 export const ETB_CBE_BANK_INFO = {
   bankName: 'Commercial Bank of Ethiopia (CBE)',
-  accountNumber: '1000707299577',
-  accountHolder: 'Riyad Adam',
+  accountNumber: 'CONFIGURE_IN_ENV',
+  accountHolder: 'CONFIGURE_IN_ENV',
   minDeposit: 2000
 };
 
@@ -494,8 +494,8 @@ export const INITIAL_NOTICES: PlatformNotice[] = [
   {
     id: 'n-1',
     title: 'Official MNG MUSIC Ethiopian Birr (ETB) Banking Channel Active',
-    content: 'Members can deposit securely in ETB via Commercial Bank of Ethiopia (CBE) Account 1000707299577 (Riyad Adam) and withdraw directly to verified Ethiopian local banks.',
-    date: '2026-08-29',
+    content: 'Members deposit securely in ETB via Commercial Bank of Ethiopia (CBE) using the official bank details configured for this platform and withdraw directly to verified Ethiopian local banks.',
+    date: '2026-12-30',
     type: 'reward'
   },
   {
