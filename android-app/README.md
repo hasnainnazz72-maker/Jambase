@@ -41,7 +41,7 @@ Requires **JDK 21** and **Android SDK Build-Tools**.
 
 ```bash
 cd android-app
-# Replace YOUR_NEW_DOMAIN in capacitor.config.json with your HTTPS domain first
+# capacitor.config.json and native/res/values/strings.xml are pre-configured for https://mngmusic.uk
 npm install
 npx cap add android
 # Copy icon assets from ../public/pwa-512x512.png into Android mipmap/res or use Android Studio Image Asset tool

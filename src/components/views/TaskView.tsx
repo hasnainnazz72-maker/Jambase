@@ -16,6 +16,7 @@ import {
 import confetti from 'canvas-confetti';
 import { TaskItem, User, TaskReferralSummary } from '../../types';
 import { api } from '../../services/api';
+import { getCanonicalSiteUrl } from '../../utils/siteUrl';
 
 interface TaskViewProps {
   tasks: TaskItem[];
@@ -131,9 +132,8 @@ export const TaskView: React.FC<TaskViewProps> = ({
   }, [loadDashboard, user?.id, user?.etbBalance]);
 
   const referralCode = user?.referralCode || 'MNG888';
-  const configuredOrigin = ((import.meta as any).env?.VITE_APP_URL || '').replace(/\/+$/, '');
-  const inviteOrigin = configuredOrigin || (typeof window !== 'undefined' ? window.location.origin : '');
-  const inviteLink = inviteOrigin ? `${inviteOrigin}?ref=${referralCode}` : `?ref=${referralCode}`;
+  const inviteOrigin = getCanonicalSiteUrl();
+  const inviteLink = `${inviteOrigin}?ref=${referralCode}`;
 
   const verifiedDirect = summary?.verifiedDirectReferrals ?? user?.validDirectMembersCount ?? 0;
   const totalDirect = summary?.totalDirectReferrals ?? verifiedDirect;

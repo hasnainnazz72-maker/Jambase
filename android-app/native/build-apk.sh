@@ -15,9 +15,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-APP_URL="${APP_URL:-https://ais-dev-poufpplo4a5kdjq5n4kyt7-236153665948.asia-southeast1.run.app}"
-VERSION_NAME="${VERSION_NAME:-1.0.0}"
-VERSION_CODE="${VERSION_CODE:-1}"
+APP_URL="${APP_URL:-https://mngmusic.uk}"
+VERSION_NAME="${VERSION_NAME:-1.0.1}"
+VERSION_CODE="${VERSION_CODE:-2}"
 JAVA_HOME="${JAVA_HOME:-/tmp/android-build/jdk}"
 ANDROID_HOME="${ANDROID_HOME:-/tmp/android-build/sdk}"
 export JAVA_HOME ANDROID_HOME
@@ -34,7 +34,7 @@ OUT_APK="${OUT_APK:-$REPO_ROOT/apk_releases/MNG-MUSIC-v${VERSION_NAME}.apk}"
 WORK_DIR="$(mktemp -d /tmp/mng-apk-build.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-echo "=== Building MNG MUSIC APK v${VERSION_NAME} (code ${VERSION_CODE}) ==="
+echo "=== Building MNG Music APK v${VERSION_NAME} (code ${VERSION_CODE}) ==="
 echo "Target URL: $APP_URL"
 
 # 1. Stage manifest, resources & Java sources
@@ -51,7 +51,7 @@ sed -i "s|MNGMusicAndroid/[^\"]*\"|MNGMusicAndroid/${VERSION_NAME}\"|" "$WORK_DI
 cat > "$WORK_DIR/res/values/strings.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MNG MUSIC</string>
+    <string name="app_name">MNG Music</string>
     <string name="app_base_url">${APP_URL%/}</string>
 </resources>
 EOF

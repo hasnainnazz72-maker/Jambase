@@ -12,6 +12,7 @@ import {
 import { User } from '../../types';
 import { TeamResponse } from '../../services/api';
 import { ETB_VIP_TIERS } from '../../data/seedData';
+import { getCanonicalSiteUrl } from '../../utils/siteUrl';
 
 interface TeamReportModalProps {
   isOpen: boolean;
@@ -34,7 +35,7 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
   if (!isOpen) return null;
 
   const referralCode = user?.referralCode || 'MNG888';
-  const referralLink = `${window.location.origin}?ref=${referralCode}`;
+  const referralLink = `${getCanonicalSiteUrl()}?ref=${referralCode}`;
 
   const referrals = teamData?.referrals || [];
   const validDirectCount = user?.validDirectMembersCount || 0;

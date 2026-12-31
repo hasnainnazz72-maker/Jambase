@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Search,
   Volume2,
@@ -21,6 +21,8 @@ import {
 import { Ticket, Artist, Category, PlatformNotice, User } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { MNG_MEDIA, resolveTicketImage, getTicketTierAccent } from '../../data/mngMedia';
+import { INITIAL_TICKETS, INITIAL_CATEGORIES } from '../../data/seedData';
+import { UtcCountdown } from '../UtcClock';
 
 interface HomeViewProps {
   tickets: Ticket[];
@@ -34,8 +36,9 @@ interface HomeViewProps {
   onOpenDownloadApp?: () => void;
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = React.memo(({
   tickets = [],
+  categories = [],
   notices = [],
   user,
   onSelectTicket,
@@ -49,27 +52,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [ticketLayout, setTicketLayout] = useState<'grid' | 'carousel'>('grid');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showNoticeModal, setShowNoticeModal] = useState(false);
-  const [utcCountdown, setUtcCountdown] = useState('');
   const [voiceLoop, setVoiceLoop] = useState(false);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
-  const safeTickets = tickets || [];
-
-  // Live 24-hour UTC countdown timer (continuous 24-hour cycle)
-  useEffect(() => {
-    const updateCountdown = () => {
-      const now = new Date();
-      const nextUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-      const diffMs = nextUtc.getTime() - now.getTime();
-      const hours = Math.floor(diffMs / (1000 * 60 * 60));
-      const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-      const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
-      setUtcCountdown(`${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
-    };
-    updateCountdown();
-    const interval = setInterval(updateCountdown, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const safeTickets = useMemo(
+    () => (tickets && tickets.length > 0 ? tickets : INITIAL_TICKETS),
+    [tickets]
+  );
+  const categoriesList = useMemo(
+    () =>
+      categories && categories.length >= INITIAL_CATEGORIES.length
+        ? categories.filter((cat) => cat.isActive !== false)
+        : INITIAL_CATEGORIES,
+    [categories]
+  );
 
   // Voice Announcement Play/Stop function using Web Speech API
   const handleToggleVoice = (e?: React.MouseEvent) => {
@@ -142,37 +138,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, []);
 
   // Filter tickets by category and search term
-  const filteredTickets = safeTickets.filter((ticket) => {
-    const matchesCat =
-      selectedCategory === 'all' ||
-      ticket.category?.toLowerCase() === selectedCategory.toLowerCase() ||
-      (selectedCategory === 'concert' && ticket.category?.toLowerCase().includes('concert')) ||
-      (selectedCategory === 'festival' && ticket.category?.toLowerCase().includes('festival')) ||
-      (selectedCategory === 'live-show' && ticket.category?.toLowerCase().includes('live'));
+  const filteredTickets = useMemo(() => {
+    const sel = selectedCategory.toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    return safeTickets.filter((ticket) => {
+      const ticketCat = (ticket.category || '').toLowerCase();
+      const matchesCat =
+        sel === 'all' ||
+        ticketCat === sel ||
+        (sel === 'concert' && ticketCat.includes('concert')) ||
+        (sel === 'festival' && ticketCat.includes('festival')) ||
+        (sel === 'live-show' && ticketCat.includes('live')) ||
+        (sel === 'premium' && ticketCat.includes('premium')) ||
+        (sel === 'vip-event' && ticketCat.includes('vip')) ||
+        (sel === 'international' && ticketCat.includes('international'));
 
-    const matchesSearch =
-      !searchQuery ||
-      (ticket.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ticket.artist || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ticket.venue || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ticket.location || '').toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch =
+        !q ||
+        (ticket.name || '').toLowerCase().includes(q) ||
+        (ticket.artist || '').toLowerCase().includes(q) ||
+        (ticket.venue || '').toLowerCase().includes(q) ||
+        (ticket.location || '').toLowerCase().includes(q) ||
+        ticketCat.includes(q);
 
-    return matchesCat && matchesSearch;
-  });
-
-  const categoriesList = [
-    { id: 'all', name: 'All Events', slug: 'all' },
-    { id: 'music', name: 'Music', slug: 'music' },
-    { id: 'concert', name: 'Concerts', slug: 'concert' },
-    { id: 'festival', name: 'Festivals', slug: 'festival' },
-    { id: 'live-show', name: 'Live Shows', slug: 'live-show' }
-  ];
+      return matchesCat && matchesSearch;
+    });
+  }, [safeTickets, selectedCategory, searchQuery]);
 
   const featuredTicket = filteredTickets[0] || safeTickets[0];
 
-  const renderTicketCard = (ticket: Ticket, compact = false) => {
+  const renderTicketCard = (ticket: Ticket, index: number, compact = false) => {
     const artwork = resolveTicketImage(ticket);
     const tierAccent = getTicketTierAccent(ticket);
+    const isAboveFold = index < 2;
 
     return (
       <article
@@ -180,14 +178,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         id={`ticket-card-${ticket.id}`}
         onClick={() => onSelectTicket(ticket)}
         className={`${
-          compact ? 'w-[186px] shrink-0 snap-start' : 'w-full'
-        } group relative rounded-2xl bg-[#111520] border border-white/[0.08] hover:border-[#D8B268]/50 overflow-hidden flex flex-col cursor-pointer transition-all duration-200 shadow-[0_10px_28px_rgba(0,0,0,0.45)]`}
+          compact ? 'w-[186px] shrink-0 snap-start' : 'w-full mng-ticket-cv'
+        } group relative rounded-2xl bg-[#111520] border border-white/[0.08] hover:border-[#D8B268]/50 overflow-hidden flex flex-col cursor-pointer transition-colors duration-200 shadow-[0_10px_28px_rgba(0,0,0,0.45)]`}
       >
         {/* Concert Visual */}
         <div className="relative aspect-[4/3] w-full bg-[#090b10] overflow-hidden">
           <img
             src={artwork}
             alt={ticket.name}
+            loading={isAboveFold ? 'eager' : 'lazy'}
+            decoding="async"
             className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${tierAccent.imageClass}`}
             referrerPolicy="no-referrer"
           />
@@ -227,11 +227,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </h4>
             <p className="text-[11px] text-[#9BA3B4] truncate">{ticket.artist}</p>
             {!compact && (
-              <div className="flex items-center gap-2 text-[10px] text-[#7e8799] pt-0.5 truncate">
-                <span className="inline-flex items-center gap-1 truncate">
+              <div className="space-y-1 text-[10px] text-[#7e8799] pt-0.5 min-w-0">
+                <div className="flex items-center gap-1 truncate">
                   <Calendar size={10} className="text-[#D8B268]/80 shrink-0" />
-                  {ticket.eventDate}
-                </span>
+                  <span className="truncate font-mono tabular-nums">{ticket.eventDate}</span>
+                </div>
+                <div className="flex items-center gap-1 truncate">
+                  <MapPin size={10} className="text-[#D8B268]/80 shrink-0" />
+                  <span className="truncate">{ticket.location || ticket.venue}</span>
+                </div>
               </div>
             )}
           </div>
@@ -271,6 +275,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <img
             src={MNG_MEDIA.heroBanner}
             alt="MNG MUSIC Stadium Stage"
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
             className="absolute inset-0 w-full h-full object-cover object-center"
             referrerPolicy="no-referrer"
           />
@@ -282,6 +289,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <img
                 src={MNG_MEDIA.logo}
                 alt="MNG MUSIC Logo"
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 className="w-full h-full object-cover scale-105"
                 referrerPolicy="no-referrer"
               />
@@ -415,7 +425,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0 text-[10px] font-mono tabular-nums text-[#9BA3B4]">
-          <span className="hidden sm:inline">{utcCountdown}</span>
+          <UtcCountdown className="hidden sm:inline" />
           <ChevronRight size={15} className="text-[#7e8799] group-hover:text-[#F0D395] transition-colors" />
         </div>
       </div>
@@ -568,11 +578,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         ) : ticketLayout === 'grid' ? (
           <div className="grid grid-cols-2 gap-3">
-            {filteredTickets.map((ticket) => renderTicketCard(ticket, false))}
+            {filteredTickets.map((ticket, index) => renderTicketCard(ticket, index, false))}
           </div>
         ) : (
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none snap-x">
-            {filteredTickets.map((ticket) => renderTicketCard(ticket, true))}
+            {filteredTickets.map((ticket, index) => renderTicketCard(ticket, index, true))}
           </div>
         )}
       </section>
@@ -599,9 +609,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Radio size={15} className="text-[#D8B268]" />
                 <span>24-Hour Broadcast</span>
               </div>
-              <span className="font-mono tabular-nums font-bold text-[#F0D395]">
-                {utcCountdown}
-              </span>
+              <UtcCountdown className="font-mono tabular-nums font-bold text-[#F0D395]" />
             </div>
 
             <div className="space-y-2.5 max-h-60 overflow-y-auto p-1 text-xs leading-relaxed text-[#c9d0dc]">
@@ -668,4 +676,4 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -57,6 +57,23 @@ export default defineConfig(() => {
             {
               urlPattern: /^\/api\//,
               handler: 'NetworkOnly'
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'mng-google-fonts-styles',
+                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 30 }
+              }
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'mng-google-fonts-webfonts',
+                expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] }
+              }
             }
           ]
         },
@@ -68,6 +85,33 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.')
+      }
+    },
+    build: {
+      target: 'es2020',
+      cssCodeSplit: true,
+      reportCompressedSize: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) {
+              return 'vendor-react';
+            }
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('libphonenumber-js')) {
+              return 'vendor-phone';
+            }
+            if (id.includes('canvas-confetti')) {
+              return 'vendor-confetti';
+            }
+            if (id.includes('framer-motion') || id.includes('/motion/')) {
+              return 'vendor-motion';
+            }
+          }
+        }
       }
     },
     server: {

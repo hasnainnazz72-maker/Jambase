@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, UserPlus, Copy, Check } from 'lucide-react';
 import { User } from '../../types';
+import { getCanonicalSiteUrl } from '../../utils/siteUrl';
 
 interface InviteFriendsModalProps {
   isOpen: boolean;
@@ -15,7 +16,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({ isOpen, 
   if (!isOpen) return null;
 
   const referralCode = user?.referralCode || 'MNG888';
-  const referralLink = `${window.location.origin}?ref=${referralCode}`;
+  const referralLink = `${getCanonicalSiteUrl()}?ref=${referralCode}`;
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(referralLink);

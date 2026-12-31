@@ -1,0 +1,172 @@
+{
+  "version": 3,
+  "lastUpdated": "2026-12-31T09:48:57.963Z",
+  "users": {},
+  "referrals": [],
+  "purchases": [],
+  "incomeRecords": [],
+  "taskCommissions": [],
+  "transactions": [],
+  "withdrawals": [],
+  "deposits": [],
+  "tickets": [],
+  "categories": [
+    {
+      "id": "cat-1",
+      "name": "All Events",
+      "slug": "all",
+      "isActive": true
+    },
+    {
+      "id": "cat-2",
+      "name": "Music",
+      "slug": "music",
+      "isActive": true
+    },
+    {
+      "id": "cat-3",
+      "name": "Concert",
+      "slug": "concert",
+      "isActive": true
+    },
+    {
+      "id": "cat-4",
+      "name": "Festival",
+      "slug": "festival",
+      "isActive": true
+    },
+    {
+      "id": "cat-5",
+      "name": "Live Show",
+      "slug": "live-show",
+      "isActive": true
+    },
+    {
+      "id": "cat-6",
+      "name": "Premium Concert",
+      "slug": "premium",
+      "isActive": true
+    },
+    {
+      "id": "cat-7",
+      "name": "VIP Event",
+      "slug": "vip-event",
+      "isActive": true
+    },
+    {
+      "id": "cat-8",
+      "name": "International Event",
+      "slug": "international",
+      "isActive": true
+    }
+  ],
+  "artists": [
+    {
+      "id": "art-1",
+      "name": "Ariana Grande",
+      "genre": "Pop / R&B",
+      "avatar": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80",
+      "followers": "380M",
+      "bio": "Global pop sensation and multi-platinum recording icon."
+    },
+    {
+      "id": "art-2",
+      "name": "Billie Eilish",
+      "genre": "Alt-Pop / Electronic",
+      "avatar": "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=400&auto=format&fit=crop&q=80",
+      "followers": "120M",
+      "bio": "Grammy & Academy Award winning singer-songwriter."
+    },
+    {
+      "id": "art-3",
+      "name": "Bruno Mars",
+      "genre": "Funk / Pop / Soul",
+      "avatar": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=400&auto=format&fit=crop&q=80",
+      "followers": "95M",
+      "bio": "Multi-instrumentalist showman & Silk Sonic co-founder."
+    },
+    {
+      "id": "art-4",
+      "name": "Charlie Puth",
+      "genre": "Pop / Synth-Pop",
+      "avatar": "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=400&auto=format&fit=crop&q=80",
+      "followers": "45M",
+      "bio": "Perfect pitch producer and chart-topping songwriter."
+    },
+    {
+      "id": "art-5",
+      "name": "Chloe Flower",
+      "genre": "Classical Crossover",
+      "avatar": "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=400&auto=format&fit=crop&q=80",
+      "followers": "12M",
+      "bio": "Virtuoso pianist and cinematic composer combining pop with grand piano."
+    },
+    {
+      "id": "art-6",
+      "name": "The Weeknd",
+      "genre": "R&B / Synthwave",
+      "avatar": "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=400&auto=format&fit=crop&q=80",
+      "followers": "110M",
+      "bio": "Global streaming king and After Hours hitmaker."
+    },
+    {
+      "id": "art-7",
+      "name": "Alan Walker",
+      "genre": "EDM / Electro House",
+      "avatar": "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=400&auto=format&fit=crop&q=80",
+      "followers": "44M",
+      "bio": "Electronic dance music pioneer known for signature masked shows."
+    }
+  ],
+  "notices": [
+    {
+      "id": "n-1",
+      "title": "Official MNG MUSIC Ethiopian Birr (ETB) Banking Channel Active",
+      "content": "Members deposit securely in ETB via Commercial Bank of Ethiopia (CBE) using the official bank details configured for this platform and withdraw directly to verified Ethiopian local banks.",
+      "date": "2026-12-30",
+      "type": "reward"
+    },
+    {
+      "id": "n-2",
+      "title": "ETB VIP Structure & 3-Level Task Commissions Active",
+      "content": "VIP 1 (2,000–99,999.99 ETB @ 2.0%) up to VIP 5 (2,000,000–5,000,000 ETB @ 5.0%). Earn automatic ETB Task Commissions: Level A (16%), Level B (8%), and Level C (4%).",
+      "date": "2026-08-28",
+      "type": "upgrade"
+    },
+    {
+      "id": "n-3",
+      "title": "Direct Referral Milestone Rewards Now Live in ETB",
+      "content": "Invite unique verified direct members to unlock one-time ETB rewards: 5 members (2,000 ETB), 10 members (5,000 ETB), 20 members (20,000 ETB), and 50 members (50,000 ETB).",
+      "date": "2026-08-27",
+      "type": "reward"
+    },
+    {
+      "id": "n-4",
+      "title": "System Notice: 24-Hour Daily Yield Engine Executes at 00:00 UTC",
+      "content": "Minimum balance required for daily ETB yield is 2,000 ETB (ETB VIP 1). All balances, profits, deposits, withdrawals, and rewards operate exclusively in Ethiopian Birr (ETB).",
+      "date": "2026-08-26",
+      "type": "system"
+    }
+  ],
+  "userTasks": {},
+  "auditLogs": [],
+  "currencyConfig": {
+    "etbMinDeposit": 2000,
+    "etbMinWithdrawal": 500,
+    "etbWithdrawalFeeRate": 0.05,
+    "etbCryptoWithdrawEnabled": false,
+    "etbToUsdRate": 125,
+    "usdMinDeposit": 10,
+    "usdMinWithdrawal": 6,
+    "usdWithdrawalFeeRate": 0.05
+  },
+  "telegramSupportConfig": {
+    "username": "",
+    "link": ""
+  },
+  "metadata": {
+    "systemName": "MNG MUSIC Platform Database (ETB Only)",
+    "totalBackupsGenerated": 0,
+    "dbCreatedAt": "2026-12-31T09:48:57.963Z"
+  }
+}

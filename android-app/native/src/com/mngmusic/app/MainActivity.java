@@ -50,7 +50,7 @@ import java.net.URL;
 public class MainActivity extends Activity {
 
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
-    private static final int CURRENT_VERSION_CODE = 1;
+    private static final int CURRENT_VERSION_CODE = 2;
 
     private String baseUrl;
     private String baseHost;
@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private boolean splashDismissed = false;
     private boolean updatePromptShown = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable updateCheckRunnable;
+    private Runnable splashTimeoutRunnable;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -130,16 +133,23 @@ public class MainActivity extends Activity {
             showOfflineError("No internet connection detected. Connect to mobile data or Wi-Fi and tap Retry.");
         }
 
-        // Check server for newer APK release in background
-        checkForAppUpdate();
+        // Defer background update check so startup bandwidth goes 100% to loading the homepage
+        updateCheckRunnable = new Runnable() {
+            @Override
+            public void run() {
+                checkForAppUpdate();
+            }
+        };
+        mainHandler.postDelayed(updateCheckRunnable, 3500);
 
-        // Fallback safety timer to dismiss splash if page loads slowly
-        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+        // Fallback safety timer to dismiss splash if network is very slow
+        splashTimeoutRunnable = new Runnable() {
             @Override
             public void run() {
                 dismissSplashSoon();
             }
-        }, 4500);
+        };
+        mainHandler.postDelayed(splashTimeoutRunnable, 3000);
     }
 
     private View buildSplashOverlay() {
@@ -156,7 +166,7 @@ public class MainActivity extends Activity {
         layout.addView(icon, iconLp);
 
         TextView title = new TextView(this);
-        title.setText("MNG MUSIC");
+        title.setText("MNG Music");
         title.setTextColor(Color.parseColor("#f0d395"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -240,10 +250,20 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
+        settings.setGeolocationEnabled(false);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setOffscreenPreRaster(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " MNGMusicAndroid/1.0.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " MNGMusicAndroid/1.0.1");
+
+        // GPU hardware rendering & clean scroll behavior
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -259,6 +279,9 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 75) {
+                    dismissSplashSoon();
+                }
                 if (newProgress < 100) {
                     progressBar.setVisibility(View.VISIBLE);
                     progressBar.setProgress(newProgress);
@@ -298,13 +321,22 @@ public class MainActivity extends Activity {
                     return true;
                 }
 
-                // Keep MNG MUSIC and direct APK downloads on the same host inside WebView / downloader
-                if (host.equals(baseHost)) {
+                // Keep MNG Music (both apex and www) inside the WebView; open APK downloads via system downloader
+                boolean isMngHost = host.equals(baseHost)
+                        || host.equals("mngmusic.uk")
+                        || host.equals("www.mngmusic.uk");
+                if (isMngHost) {
                     if (uri.getPath() != null && uri.getPath().toLowerCase().contains("/api/app/download")) {
                         openExternalUrl(uri.toString());
                         return true;
                     }
                     return false;
+                }
+
+                // Never allow AI Studio preview hosts inside the production WebView
+                if (host.contains("aistudio.google.com") || host.contains("run.app")) {
+                    view.loadUrl(baseUrl);
+                    return true;
                 }
 
                 // Open Telegram, external support, or bank links outside the app
@@ -316,6 +348,12 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 errorOverlay.setVisibility(View.GONE);
                 super.onPageStarted(view, url, favicon);
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                dismissSplashSoon();
             }
 
             @Override
@@ -399,7 +437,10 @@ public class MainActivity extends Activity {
     private void dismissSplashSoon() {
         if (splashDismissed) return;
         splashDismissed = true;
-        splashOverlay.animate().alpha(0f).setDuration(260).withEndAction(new Runnable() {
+        if (splashTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(splashTimeoutRunnable);
+        }
+        splashOverlay.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
             @Override
             public void run() {
                 splashOverlay.setVisibility(View.GONE);
@@ -457,9 +498,36 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        if (webView != null) {
+            webView.onPause();
+            webView.pauseTimers();
+        }
         CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (webView != null) {
+            webView.stopLoading();
+            webView.loadUrl("about:blank");
+            webView.clearHistory();
+            webView.removeAllViews();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
     }
 
     private int dp(int value) {

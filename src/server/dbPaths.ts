@@ -37,20 +37,39 @@ export interface PublicBankConfig {
   isConfigured: boolean;
 }
 
+function isPlaceholderBankValue(value: string): boolean {
+  const normalized = (value || '').trim().toUpperCase();
+  if (!normalized) return true;
+  if (
+    normalized.includes('REPLACE_WITH_') ||
+    normalized.includes('CONFIGURE_IN_ENV') ||
+    normalized.includes('YOUR_CBE_') ||
+    normalized.includes('PLACEHOLDER') ||
+    normalized === 'TBD' ||
+    normalized === 'TODO' ||
+    normalized === 'N/A'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Reads ETB bank deposit details from environment variables.
- * Never invents real bank credentials; returns explicit placeholder values when unconfigured.
+ * Never invents real bank credentials and returns isConfigured=false for empty or placeholder values.
  */
 export function getPublicBankConfig(minDeposit: number = 2000): PublicBankConfig {
   const bankName = (process.env.CBE_BANK_NAME || '').trim() || 'Commercial Bank of Ethiopia (CBE)';
-  const accountNumber = (process.env.CBE_ACCOUNT_NUMBER || '').trim();
-  const accountHolder = (process.env.CBE_ACCOUNT_HOLDER || '').trim();
-  const isConfigured = Boolean(accountNumber && accountHolder);
+  const rawAccountNumber = (process.env.CBE_ACCOUNT_NUMBER || '').trim();
+  const rawAccountHolder = (process.env.CBE_ACCOUNT_HOLDER || '').trim();
+  const hasRealAccountNumber = !isPlaceholderBankValue(rawAccountNumber);
+  const hasRealAccountHolder = !isPlaceholderBankValue(rawAccountHolder);
+  const isConfigured = hasRealAccountNumber && hasRealAccountHolder;
 
   return {
     bankName,
-    accountNumber: accountNumber || 'CONFIGURE_IN_ENV',
-    accountHolder: accountHolder || 'CONFIGURE_IN_ENV',
+    accountNumber: hasRealAccountNumber ? rawAccountNumber : 'CONFIGURE_IN_ENV',
+    accountHolder: hasRealAccountHolder ? rawAccountHolder : 'CONFIGURE_IN_ENV',
     minDeposit,
     isConfigured
   };

@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import { createServer as createViteServer } from 'vite';
 import {
   VIP_TIERS,
@@ -48,30 +49,127 @@ import {
 } from './src/server/apkReleaseStore';
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT) || 3000;
-const APP_URL = (process.env.APP_URL || process.env.PUBLIC_BASE_URL || '').trim();
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+const CANONICAL_APP_URL = 'https://mngmusic.uk';
+const rawConfiguredAppUrl = (process.env.APP_URL || process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+const APP_URL =
+  rawConfiguredAppUrl && !/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(rawConfiguredAppUrl)
+    ? rawConfiguredAppUrl
+    : CANONICAL_APP_URL;
+
+const DEFAULT_ALLOWED_ORIGINS = ['https://mngmusic.uk', 'https://www.mngmusic.uk'];
+const envAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
-  .map(s => s.trim())
+  .map(s => s.trim().replace(/\/+$/, ''))
   .filter(Boolean);
+const ALLOWED_ORIGINS = Array.from(new Set([...DEFAULT_ALLOWED_ORIGINS, ...envAllowedOrigins]));
 
 app.set('trust proxy', 1);
 
-if (ALLOWED_ORIGINS.length > 0) {
-  app.use((req, res, next) => {
-    const origin = req.headers.origin;
-    if (origin && ALLOWED_ORIGINS.includes(origin)) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Admin-Token');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+// Standard HTTP Security Headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Admin-Token');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') {
+    return origin && ALLOWED_ORIGINS.includes(origin) ? res.status(204).end() : res.status(403).end();
+  }
+  next();
+});
+
+// Lightweight built-in gzip compression middleware (no extra dependency)
+// Skips SSE event streams, binary APK downloads, and Range requests.
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (
+    req.method === 'HEAD' ||
+    !acceptEncoding.includes('gzip') ||
+    req.headers.range ||
+    req.path === '/api/admin/events' ||
+    req.path === '/api/app/download'
+  ) {
+    return next();
+  }
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks: Buffer[] = [];
+  let bypassed = false;
+
+  const shouldCompress = () => {
+    if (res.getHeader('Content-Encoding')) return false;
+    const ct = String(res.getHeader('Content-Type') || '').toLowerCase();
+    if (!ct) return false;
+    return (
+      ct.includes('application/json') ||
+      ct.includes('text/') ||
+      ct.includes('javascript') ||
+      ct.includes('svg+xml')
+    );
+  };
+
+  (res as any).write = function (chunk: any, encoding?: any, cb?: any) {
+    if (bypassed || !shouldCompress()) {
+      bypassed = true;
+      return origWrite(chunk, encoding, cb);
     }
-    if (req.method === 'OPTIONS') {
-      return res.status(204).end();
+    if (chunk != null) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof encoding === 'string' ? encoding as BufferEncoding : 'utf8'));
     }
-    next();
-  });
-}
+    if (typeof encoding === 'function') encoding();
+    else if (typeof cb === 'function') cb();
+    return true;
+  };
+
+  (res as any).end = function (chunk?: any, encoding?: any, cb?: any) {
+    if (bypassed || !shouldCompress()) {
+      return origEnd(chunk, encoding, cb);
+    }
+    if (chunk != null && typeof chunk !== 'function') {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, typeof encoding === 'string' ? encoding as BufferEncoding : 'utf8'));
+    }
+    const raw = Buffer.concat(chunks);
+    const done = typeof chunk === 'function' ? chunk : typeof encoding === 'function' ? encoding : cb;
+    if (res.statusCode === 204 || res.statusCode === 304) {
+      return origEnd(done);
+    }
+    if (raw.length < 1024) {
+      if (!res.headersSent) res.setHeader('Content-Length', raw.length);
+      return origEnd(raw, done);
+    }
+    zlib.gzip(raw, { level: 6 }, (err, compressed) => {
+      if (err || compressed.length >= raw.length) {
+        if (!res.headersSent) res.setHeader('Content-Length', raw.length);
+        return origEnd(raw, done);
+      }
+      if (!res.headersSent) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', compressed.length);
+      }
+      return origEnd(compressed, done);
+    });
+    return res;
+  };
+
+  next();
+});
 
 app.use(express.json({ limit: '64mb' }));
 app.use(express.urlencoded({ extended: true, limit: '64mb' }));
@@ -1097,13 +1195,40 @@ app.get('/api/user', (req, res) => {
   res.json(user);
 });
 
+// Batched public bootstrap endpoint: cuts 6 startup HTTP requests down to 1
+app.get('/api/bootstrap', (req, res) => {
+  const cbeBankInfo = getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
+  const config = { ...currencyConfig, etbCryptoWithdrawEnabled: false };
+  const etagSeed = `${db.lastUpdated || ''}|${tickets.length}|${categories.length}|${artists.length}|${notices.length}|${cbeBankInfo.isConfigured}|${config.etbMinDeposit}|${config.etbMinWithdrawal}`;
+  const etag = `W/"${crypto.createHash('md5').update(etagSeed).digest('hex').slice(0, 12)}"`;
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+  res.setHeader('ETag', etag);
+  if (req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  return res.json({
+    success: true,
+    currency: 'ETB',
+    tickets,
+    categories,
+    artists,
+    notices,
+    etbVipTiers: ETB_VIP_TIERS,
+    cbeBankInfo,
+    ethiopianBanks: ETHIOPIAN_BANKS,
+    config
+  });
+});
+
 // GET ETB VIP Tiers Info
 app.get('/api/vip-tiers', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
   return res.json(ETB_VIP_TIERS);
 });
 
 // GET ETB Currency Configuration & Official Bank Info (Public Read-Only)
 app.get('/api/currency-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   res.json({
     success: true,
     currency: 'ETB',
@@ -1125,10 +1250,12 @@ app.post('/api/finance/transfer', (_req, res) => {
 // GET Tickets (with optional category filter)
 app.get('/api/tickets', (req, res) => {
   const { category, search } = req.query;
-  let filtered = [...tickets];
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+  let filtered = tickets;
 
   if (category && category !== 'all') {
-    filtered = filtered.filter(t => t.category.toLowerCase() === String(category).toLowerCase());
+    const catLower = String(category).toLowerCase();
+    filtered = filtered.filter(t => t.category.toLowerCase() === catLower);
   }
 
   if (search) {
@@ -1145,17 +1272,20 @@ app.get('/api/tickets', (req, res) => {
 });
 
 // GET Categories
-app.get('/api/categories', (req, res) => {
+app.get('/api/categories', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   res.json(categories);
 });
 
 // GET Artists
-app.get('/api/artists', (req, res) => {
+app.get('/api/artists', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   res.json(artists);
 });
 
 // GET Notices
-app.get('/api/notices', (req, res) => {
+app.get('/api/notices', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   res.json(notices);
 });
 
@@ -2365,13 +2495,21 @@ app.get('/api/support/telegram', (req, res) => {
 
 // ==========================================
 // ADMIN CREDENTIALS & TOKEN SESSIONS
+// Strictly requires ADMIN_PASSWORD from environment (no hardcoded fallback password).
 // ==========================================
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'JamBase#VIP2026!Adm99x$Secure';
-if (process.env.NODE_ENV === 'production' && !process.env.ADMIN_PASSWORD) {
-  console.warn('[Security] ADMIN_PASSWORD is not set in environment variables. Please configure ADMIN_PASSWORD in .env before public launch.');
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+if (!ADMIN_PASSWORD) {
+  console.error('[SECURITY] ADMIN_PASSWORD is not configured in environment variables. Admin login is disabled until ADMIN_PASSWORD is set in .env.');
 }
 const activeAdminSessions = new Set<string>();
+
+function safeTimingEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 /**
  * Middleware: Enforce Admin Session Authentication
@@ -2394,16 +2532,22 @@ function requireAdminAuth(req: express.Request, res: express.Response, next: exp
 
 // POST Admin Login
 app.post('/api/admin/login', (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
+  if (!ADMIN_PASSWORD) {
+    return res.status(503).json({
+      error: 'Admin login is temporarily disabled because ADMIN_PASSWORD is not configured on this server.'
+    });
+  }
+
+  const { username, password } = req.body || {};
+  if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'Admin username and password are required' });
   }
 
-  if (username !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
+  if (!safeTimingEqual(username.trim(), ADMIN_USERNAME) || !safeTimingEqual(password, ADMIN_PASSWORD)) {
     return res.status(401).json({ error: 'Invalid admin credentials. Access denied.' });
   }
 
-  const token = `adm_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const token = `adm_${crypto.randomBytes(24).toString('hex')}`;
   activeAdminSessions.add(token);
 
   res.json({
@@ -4287,8 +4431,24 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.use(
+      express.static(distPath, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          const norm = filePath.replace(/\\/g, '/');
+          if (norm.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (norm.endsWith('index.html') || norm.endsWith('sw.js') || norm.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2)$/i.test(norm)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+          }
+        }
+      })
+    );
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

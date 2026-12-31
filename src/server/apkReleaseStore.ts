@@ -76,11 +76,27 @@ function writeStoredManifest(manifest: StoredApkManifest): void {
   fs.renameSync(tmpPath, manifestPath);
 }
 
-function buildAbsoluteDownloadUrl(originHint?: string): string | null {
+const DEFAULT_CANONICAL_APP_URL = 'https://mngmusic.uk';
+
+function isLocalhostUrl(url: string): boolean {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0' || hostname === '::1';
+  } catch {
+    return true;
+  }
+}
+
+function buildAbsoluteDownloadUrl(originHint?: string): string {
   const configured = (process.env.APP_URL || process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
-  const base = configured || (originHint || '').trim().replace(/\/+$/, '');
-  if (!base) return null;
-  return `${base}/api/app/download`;
+  if (configured && !isLocalhostUrl(configured)) {
+    return `${configured}/api/app/download`;
+  }
+  const hint = (originHint || '').trim().replace(/\/+$/, '');
+  if (hint && !isLocalhostUrl(hint)) {
+    return `${hint}/api/app/download`;
+  }
+  return `${DEFAULT_CANONICAL_APP_URL}/api/app/download`;
 }
 
 export function isValidApkBufferHeader(header: Buffer): boolean {

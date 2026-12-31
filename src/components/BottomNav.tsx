@@ -9,7 +9,7 @@ interface BottomNavProps {
   pendingTasksCount?: number;
 }
 
-export const BottomNav: React.FC<BottomNavProps> = ({
+export const BottomNav: React.FC<BottomNavProps> = React.memo(({
   currentTab,
   onChangeTab,
   pendingTasksCount = 0
@@ -109,4 +109,4 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       </div>
     </nav>
   );
-};
+});

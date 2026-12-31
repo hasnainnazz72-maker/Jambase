@@ -1,20 +1,27 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { HomeView } from './components/views/HomeView';
-import { GrabView } from './components/views/GrabView';
-import { TaskView } from './components/views/TaskView';
-import { FinanceView } from './components/views/FinanceView';
-import { MineView } from './components/views/MineView';
-import { TicketDetailModal } from './components/TicketDetailModal';
-import { AudioPlayerBar } from './components/AudioPlayerBar';
-import { NotificationModal } from './components/NotificationModal';
-import { SupportModal } from './components/mine/SupportModals';
-import { LanguageSelectorModal } from './components/LanguageSelectorModal';
-import { AdminPortal } from './components/admin/AdminPortal';
-import { AuthModal } from './components/auth/AuthModal';
-import { DownloadAppView } from './components/views/DownloadAppView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+
+const GrabView = lazy(() => import('./components/views/GrabView').then((m) => ({ default: m.GrabView })));
+const TaskView = lazy(() => import('./components/views/TaskView').then((m) => ({ default: m.TaskView })));
+const FinanceView = lazy(() => import('./components/views/FinanceView').then((m) => ({ default: m.FinanceView })));
+const MineView = lazy(() => import('./components/views/MineView').then((m) => ({ default: m.MineView })));
+const TicketDetailModal = lazy(() => import('./components/TicketDetailModal').then((m) => ({ default: m.TicketDetailModal })));
+const AudioPlayerBar = lazy(() => import('./components/AudioPlayerBar').then((m) => ({ default: m.AudioPlayerBar })));
+const NotificationModal = lazy(() => import('./components/NotificationModal').then((m) => ({ default: m.NotificationModal })));
+const SupportModal = lazy(() => import('./components/mine/SupportModals').then((m) => ({ default: m.SupportModal })));
+const LanguageSelectorModal = lazy(() => import('./components/LanguageSelectorModal').then((m) => ({ default: m.LanguageSelectorModal })));
+const AdminPortal = lazy(() => import('./components/admin/AdminPortal').then((m) => ({ default: m.AdminPortal })));
+const AuthModal = lazy(() => import('./components/auth/AuthModal').then((m) => ({ default: m.AuthModal })));
+const DownloadAppView = lazy(() => import('./components/views/DownloadAppView').then((m) => ({ default: m.DownloadAppView })));
+
+const ViewFallback = () => (
+  <div className="flex items-center justify-center py-16">
+    <div className="w-7 h-7 rounded-full border-2 border-[#D8B268]/25 border-t-[#D8B268] animate-spin" />
+  </div>
+);
 import {
   TabType,
   User,
@@ -23,7 +30,6 @@ import {
   Category,
   VIPTier,
   PlatformNotice,
-  TicketPurchase,
   TaskItem,
   PlatformCurrencyConfig
 } from './types';
@@ -65,18 +71,25 @@ export default function App() {
     } catch {}
     return null;
   });
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [artists, setArtists] = useState<Artist[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [notices, setNotices] = useState<PlatformNotice[]>([]);
-  const [etbVipTiers, setEtbVipTiers] = useState<VIPTier[]>(ETB_VIP_TIERS);
-  const [currencyConfig, setCurrencyConfig] = useState<PlatformCurrencyConfig>(DEFAULT_CURRENCY_CONFIG);
-  const [purchases, setPurchases] = useState<TicketPurchase[]>([]);
+  const cachedBootstrap = useMemo(() => api.getCachedBootstrap(), []);
+  const [tickets, setTickets] = useState<Ticket[]>(() => cachedBootstrap?.tickets || []);
+  const [artists, setArtists] = useState<Artist[]>(() => cachedBootstrap?.artists || []);
+  const [categories, setCategories] = useState<Category[]>(() => cachedBootstrap?.categories || []);
+  const [notices, setNotices] = useState<PlatformNotice[]>(() => cachedBootstrap?.notices || []);
+  const [etbVipTiers, setEtbVipTiers] = useState<VIPTier[]>(() =>
+    cachedBootstrap?.etbVipTiers?.length ? cachedBootstrap.etbVipTiers : ETB_VIP_TIERS
+  );
+  const [currencyConfig, setCurrencyConfig] = useState<PlatformCurrencyConfig>(
+    () => cachedBootstrap?.config || DEFAULT_CURRENCY_CONFIG
+  );
   const [tasks, setTasks] = useState<TaskItem[]>([]);
 
   const [incomeData, setIncomeData] = useState<IncomeResponse | null>(null);
   const [financeData, setFinanceData] = useState<FinanceResponse | null>(null);
   const [teamData, setTeamData] = useState<TeamResponse | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const currentTabRef = useRef<TabType>('home');
+  currentTabRef.current = currentTab;
 
   // Modals & player state
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
@@ -185,18 +198,65 @@ export default function App() {
     };
   }, [handleRoutingAndReferral]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3000);
+  }, []);
 
-  const handleLogout = () => {
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleLogout = useCallback(() => {
     api.logoutUser();
     setUser(null);
+    setTasks([]);
+    setIncomeData(null);
+    setFinanceData(null);
+    setTeamData(null);
     showToast('Signed out successfully.');
     setAuthModalMode('login');
     setShowAuthModal(true);
-  };
+  }, [showToast]);
+
+  const loadTabPrivateData = useCallback(async (tab: TabType, force: boolean = false) => {
+    if (!hasActiveMemberSession()) return;
+    try {
+      if (tab === 'grab') {
+        if (force || !incomeData) {
+          const res = await api.getIncome('ETB').catch(() => null);
+          if (res) setIncomeData(res);
+        }
+      } else if (tab === 'finance') {
+        if (force || !financeData) {
+          const res = await api.getFinance('ETB').catch(() => null);
+          if (res) setFinanceData(res);
+        }
+      } else if (tab === 'mine') {
+        const tasksToRun: Promise<void>[] = [];
+        if (force || !incomeData) {
+          tasksToRun.push(api.getIncome('ETB').then((r) => setIncomeData(r)).catch(() => {}));
+        }
+        if (force || !financeData) {
+          tasksToRun.push(api.getFinance('ETB').then((r) => setFinanceData(r)).catch(() => {}));
+        }
+        if (force || !teamData) {
+          tasksToRun.push(api.getTeam().then((r) => setTeamData(r)).catch(() => {}));
+        }
+        if (tasksToRun.length > 0) await Promise.all(tasksToRun);
+      } else if (tab === 'task') {
+        const tasksRes = await api.getTasks().catch(() => null);
+        if (tasksRes) setTasks(tasksRes);
+      }
+    } catch {}
+  }, [incomeData, financeData, teamData]);
 
   const handleNavigateTab = useCallback((tab: TabType) => {
     if (tab !== 'home' && !hasActiveMemberSession()) {
@@ -205,8 +265,11 @@ export default function App() {
       return;
     }
     setCurrentTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (tab !== 'home') {
+      void loadTabPrivateData(tab, false);
+    }
+  }, [loadTabPrivateData]);
 
   const handleOpenDownloadApp = useCallback(() => {
     if (window.history.pushState) {
@@ -215,44 +278,23 @@ export default function App() {
       window.location.hash = '#/download';
     }
     setIsDownloadRoute(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
-  // Primary data fetcher for public showcase + authenticated member data
-  const loadAllData = useCallback(async () => {
+  // Primary data fetcher: 1 batched public bootstrap call + lightweight active-tab member refresh
+  const loadAllData = useCallback(async (forceTabRefresh: boolean = true) => {
     try {
-      // 1. Always load public showcase content (banners, notices, VIP concert tickets, artists, categories)
-      const [
-        ticketsData,
-        artistsData,
-        categoriesData,
-        noticesData,
-        tiersData,
-        currencyCfgRes
-      ] = await Promise.all([
-        api.getTickets().catch(() => []),
-        api.getArtists().catch(() => []),
-        api.getCategories().catch(() => []),
-        api.getNotices().catch(() => []),
-        api.getVIPTiers('ETB').catch(() => ETB_VIP_TIERS),
-        api.getCurrencyConfig().catch(() => null)
-      ]);
+      const bootstrapPromise = api.getBootstrap();
 
-      setTickets(ticketsData || []);
-      setArtists(artistsData || []);
-      setCategories(categoriesData || []);
-      setNotices(noticesData || []);
-      if (currencyCfgRes?.etbVipTiers?.length) {
-        setEtbVipTiers(currencyCfgRes.etbVipTiers);
-      } else if (tiersData && tiersData.length > 0) {
-        setEtbVipTiers(tiersData);
-      }
-      if (currencyCfgRes?.config) setCurrencyConfig(currencyCfgRes.config);
-
-      // 2. Load private member data only when an active session exists
       if (!hasActiveMemberSession()) {
+        const boot = await bootstrapPromise;
+        setTickets(boot.tickets || []);
+        setArtists(boot.artists || []);
+        setCategories(boot.categories || []);
+        setNotices(boot.notices || []);
+        if (boot.etbVipTiers?.length) setEtbVipTiers(boot.etbVipTiers);
+        if (boot.config) setCurrencyConfig(boot.config);
         setUser(null);
-        setPurchases([]);
         setTasks([]);
         setIncomeData(null);
         setFinanceData(null);
@@ -260,34 +302,34 @@ export default function App() {
         return;
       }
 
-      const userData = await api.getUser();
+      const [boot, userData, tasksData] = await Promise.all([
+        bootstrapPromise,
+        api.getUser(),
+        api.getTasks().catch(() => [])
+      ]);
+
+      setTickets(boot.tickets || []);
+      setArtists(boot.artists || []);
+      setCategories(boot.categories || []);
+      setNotices(boot.notices || []);
+      if (boot.etbVipTiers?.length) setEtbVipTiers(boot.etbVipTiers);
+      if (boot.config) setCurrencyConfig(boot.config);
+
       if (!userData || !userData.id) {
         clearMemberSession();
         setUser(null);
         return;
       }
 
-      const [
-        purchasesData,
-        tasksData,
-        incomeRes,
-        financeRes,
-        teamRes
-      ] = await Promise.all([
-        api.getPurchases().catch(() => []),
-        api.getTasks().catch(() => []),
-        api.getIncome('ETB').catch(() => null),
-        api.getFinance('ETB').catch(() => null),
-        api.getTeam().catch(() => null)
-      ]);
-
       setUser(userData);
       setMemberSession(userData);
-      setPurchases(purchasesData || []);
       setTasks(tasksData || []);
-      setIncomeData(incomeRes || null);
-      setFinanceData(financeRes || null);
-      setTeamData(teamRes || null);
+
+      // Refresh only the currently active private tab instead of hammering every endpoint on startup
+      const activeTab = currentTabRef.current;
+      if (activeTab !== 'home' && forceTabRefresh) {
+        await loadTabPrivateData(activeTab, true);
+      }
     } catch (err: any) {
       const isAuthError =
         err?.status === 401 ||
@@ -298,7 +340,6 @@ export default function App() {
       if (isAuthError) {
         clearMemberSession();
         setUser(null);
-        setPurchases([]);
         setTasks([]);
         setIncomeData(null);
         setFinanceData(null);
@@ -307,7 +348,7 @@ export default function App() {
       }
       console.error('Failed to load initial data from server', err);
     }
-  }, []);
+  }, [loadTabPrivateData]);
 
   // Block unauthorized regular members who try to navigate to admin URLs directly
   useEffect(() => {
@@ -328,48 +369,66 @@ export default function App() {
     }
   }, [loadAllData, isAdminRoute]);
 
+  // Handler when a ticket is successfully purchased
+  const handlePurchaseSuccess = useCallback((updatedUser: User, purchaseMsg: string) => {
+    setUser(updatedUser);
+    showToast(purchaseMsg);
+    loadAllData();
+  }, [showToast, loadAllData]);
+
+  const handleSelectTicket = useCallback((ticket: Ticket) => setSelectedTicket(ticket), []);
+  const handlePlayTrack = useCallback((ticket: Ticket) => setCurrentTrack(ticket), []);
+  const handleOpenNotifications = useCallback(() => setShowNotifications(true), []);
+  const handleOpenVIPModal = useCallback(() => handleNavigateTab('mine'), [handleNavigateTab]);
+  const handleOpenLanguageModal = useCallback(() => setShowLanguageModal(true), []);
+  const handleOpenCustomerService = useCallback(() => setShowCustomerServiceModal(true), []);
+  const handleOpenAuthModal = useCallback((mode?: 'login' | 'register') => {
+    setAuthModalMode(mode || 'register');
+    setShowAuthModal(true);
+  }, []);
+
+  const pendingTasksCount = useMemo(
+    () => (tasks || []).filter((t) => t.isCompleted && !t.isClaimed).length,
+    [tasks]
+  );
+
   // If visiting the dedicated private Admin route (/admin or #/admin)
   if (isAdminRoute) {
     return (
-      <AdminPortal
-        onBackToWebsite={() => {
-          if (window.history.pushState) {
-            window.history.pushState(null, '', '/');
-          } else {
-            window.location.hash = '';
-          }
-          setIsAdminRoute(false);
-          loadAllData();
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#07080b] flex items-center justify-center"><ViewFallback /></div>}>
+        <AdminPortal
+          onBackToWebsite={() => {
+            if (window.history.pushState) {
+              window.history.pushState(null, '', '/');
+            } else {
+              window.location.hash = '';
+            }
+            setIsAdminRoute(false);
+            loadAllData();
+          }}
+        />
+      </Suspense>
     );
   }
 
   // If visiting the official Android App Download route (/download or #/download)
   if (isDownloadRoute) {
     return (
-      <DownloadAppView
-        onBack={() => {
-          if (window.history.pushState) {
-            window.history.pushState(null, '', '/');
-          } else {
-            window.location.hash = '';
-          }
-          setIsDownloadRoute(false);
-          loadAllData();
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#07080b] flex items-center justify-center"><ViewFallback /></div>}>
+        <DownloadAppView
+          onBack={() => {
+            if (window.history.pushState) {
+              window.history.pushState(null, '', '/');
+            } else {
+              window.location.hash = '';
+            }
+            setIsDownloadRoute(false);
+            loadAllData();
+          }}
+        />
+      </Suspense>
     );
   }
-
-  // Handler when a ticket is successfully purchased
-  const handlePurchaseSuccess = (updatedUser: User, purchaseMsg: string) => {
-    setUser(updatedUser);
-    showToast(purchaseMsg);
-    loadAllData();
-  };
-
-  const pendingTasksCount = (tasks || []).filter(t => t.isCompleted && !t.isClaimed).length;
 
   return (
     <div className="min-h-screen bg-[#050609] text-[#F7F3EA] flex justify-center selection:bg-[#D8B268] selection:text-[#090A0E]">
@@ -381,14 +440,11 @@ export default function App() {
           <Header
             user={user}
             currentTab={currentTab}
-            onOpenNotifications={() => setShowNotifications(true)}
-            onOpenVIPModal={() => handleNavigateTab('mine')}
-            onOpenLanguageModal={() => setShowLanguageModal(true)}
-            onOpenCustomerService={() => setShowCustomerServiceModal(true)}
-            onOpenAuthModal={(mode) => {
-              setAuthModalMode(mode);
-              setShowAuthModal(true);
-            }}
+            onOpenNotifications={handleOpenNotifications}
+            onOpenVIPModal={handleOpenVIPModal}
+            onOpenLanguageModal={handleOpenLanguageModal}
+            onOpenCustomerService={handleOpenCustomerService}
+            onOpenAuthModal={handleOpenAuthModal}
           />
         )}
 
@@ -408,66 +464,71 @@ export default function App() {
               categories={categories}
               notices={notices}
               user={user}
-              onSelectTicket={(ticket) => setSelectedTicket(ticket)}
-              onPlayTrack={(ticket) => setCurrentTrack(ticket)}
+              onSelectTicket={handleSelectTicket}
+              onPlayTrack={handlePlayTrack}
               onNavigateTab={handleNavigateTab}
               onOpenDownloadApp={handleOpenDownloadApp}
             />
           )}
 
-          {currentTab === 'grab' && (
-            <GrabView
-              user={user}
-              incomeData={incomeData}
-              etbVipTiers={etbVipTiers}
-              currencyConfig={currencyConfig}
-              onRefresh={loadAllData}
-              onNavigateTab={handleNavigateTab}
-            />
-          )}
+          {currentTab !== 'home' && (
+            <Suspense fallback={<ViewFallback />}>
+              {currentTab === 'grab' && (
+                <GrabView
+                  user={user}
+                  incomeData={incomeData}
+                  etbVipTiers={etbVipTiers}
+                  currencyConfig={currencyConfig}
+                  onRefresh={loadAllData}
+                  onNavigateTab={handleNavigateTab}
+                />
+              )}
 
-          {currentTab === 'task' && (
-            <TaskView
-              tasks={tasks}
-              user={user}
-              onRefresh={loadAllData}
-              onNavigateTab={handleNavigateTab}
-            />
-          )}
+              {currentTab === 'task' && (
+                <TaskView
+                  tasks={tasks}
+                  user={user}
+                  onRefresh={loadAllData}
+                  onNavigateTab={handleNavigateTab}
+                />
+              )}
 
-          {currentTab === 'finance' && (
-            <FinanceView
-              financeData={financeData}
-              currencyConfig={currencyConfig}
-              onRefresh={loadAllData}
-            />
-          )}
+              {currentTab === 'finance' && (
+                <FinanceView
+                  financeData={financeData}
+                  currencyConfig={currencyConfig}
+                  onRefresh={loadAllData}
+                />
+              )}
 
-          {currentTab === 'mine' && (
-            <MineView
-              user={user}
-              teamData={teamData}
-              financeData={financeData}
-              incomeData={incomeData}
-              etbVipTiers={etbVipTiers}
-              notices={notices}
-              onRefresh={loadAllData}
-              onNavigateTab={handleNavigateTab}
-              onOpenDownloadApp={handleOpenDownloadApp}
-              onOpenAuthModal={(mode?: 'login' | 'register') => {
-                setAuthModalMode(mode || 'register');
-                setShowAuthModal(true);
-              }}
-              onLogout={handleLogout}
-            />
+              {currentTab === 'mine' && (
+                <MineView
+                  user={user}
+                  teamData={teamData}
+                  financeData={financeData}
+                  incomeData={incomeData}
+                  etbVipTiers={etbVipTiers}
+                  notices={notices}
+                  onRefresh={loadAllData}
+                  onNavigateTab={handleNavigateTab}
+                  onOpenDownloadApp={handleOpenDownloadApp}
+                  onOpenAuthModal={handleOpenAuthModal}
+                  onLogout={handleLogout}
+                />
+              )}
+            </Suspense>
           )}
         </main>
 
-        {/* Floating Mini Audio Player */}
-        <AudioPlayerBar
-          currentTrack={currentTrack}
-          onClose={() => setCurrentTrack(null)}
-        />
+        {/* Floating Mini Audio Player (lazy-loaded only when playing) */}
+        {currentTrack && (
+          <Suspense fallback={null}>
+            <AudioPlayerBar
+              currentTrack={currentTrack}
+              onClose={() => setCurrentTrack(null)}
+            />
+          </Suspense>
+        )}
 
         {/* Bottom Navigation */}
         <BottomNav
@@ -476,63 +537,74 @@ export default function App() {
           pendingTasksCount={pendingTasksCount}
         />
 
-        {/* Modals */}
-        <TicketDetailModal
-          ticket={selectedTicket}
-          user={user}
-          onClose={() => setSelectedTicket(null)}
-          onPurchaseSuccess={handlePurchaseSuccess}
-          onPlayTrack={(ticket) => setCurrentTrack(ticket)}
-          onNavigateTab={handleNavigateTab}
-        />
+        {/* Lazy-loaded Modals (mounted only when opened) */}
+        <Suspense fallback={null}>
+          {selectedTicket && (
+            <TicketDetailModal
+              ticket={selectedTicket}
+              user={user}
+              onClose={() => setSelectedTicket(null)}
+              onPurchaseSuccess={handlePurchaseSuccess}
+              onPlayTrack={handlePlayTrack}
+              onNavigateTab={handleNavigateTab}
+            />
+          )}
 
-        <NotificationModal
-          isOpen={showNotifications}
-          onClose={() => setShowNotifications(false)}
-          notices={notices}
-        />
+          {showNotifications && (
+            <NotificationModal
+              isOpen={showNotifications}
+              onClose={() => setShowNotifications(false)}
+              notices={notices}
+            />
+          )}
 
-        <SupportModal
-          isOpen={showCustomerServiceModal}
-          onClose={() => setShowCustomerServiceModal(false)}
-          type="contact"
-          modalType="contact"
-          notices={notices}
-        />
+          {showCustomerServiceModal && (
+            <SupportModal
+              isOpen={showCustomerServiceModal}
+              onClose={() => setShowCustomerServiceModal(false)}
+              type="contact"
+              modalType="contact"
+              notices={notices}
+            />
+          )}
 
-        <LanguageSelectorModal
-          isOpen={showLanguageModal}
-          onClose={() => setShowLanguageModal(false)}
-        />
+          {showLanguageModal && (
+            <LanguageSelectorModal
+              isOpen={showLanguageModal}
+              onClose={() => setShowLanguageModal(false)}
+            />
+          )}
 
-        {/* Global Authentication & Referral Modal */}
-        <AuthModal
-          isOpen={showAuthModal}
-          onClose={() => {
-            setShowAuthModal(false);
-            try {
-              if (window.location.pathname.toLowerCase() === '/register' || window.location.hash.toLowerCase().includes('register')) {
-                window.history.replaceState(null, '', '/');
-              }
-            } catch (e) {}
-          }}
-          onSuccess={(authenticatedUser) => {
-            setUser(authenticatedUser);
-            setMemberSession(authenticatedUser);
-            setShowAuthModal(false);
-            setLockedReferralCode('');
-            setIsReferralLocked(false);
-            showToast(`Welcome ${authenticatedUser.username}! Successfully authenticated.`);
-            setCurrentTab('mine');
-            try {
-              window.history.replaceState(null, '', '/');
-            } catch (e) {}
-            loadAllData();
-          }}
-          initialMode={authModalMode}
-          initialReferralCode={lockedReferralCode}
-          isReferralLocked={isReferralLocked}
-        />
+          {showAuthModal && (
+            <AuthModal
+              isOpen={showAuthModal}
+              onClose={() => {
+                setShowAuthModal(false);
+                try {
+                  if (window.location.pathname.toLowerCase() === '/register' || window.location.hash.toLowerCase().includes('register')) {
+                    window.history.replaceState(null, '', '/');
+                  }
+                } catch (e) {}
+              }}
+              onSuccess={(authenticatedUser) => {
+                setUser(authenticatedUser);
+                setMemberSession(authenticatedUser);
+                setShowAuthModal(false);
+                setLockedReferralCode('');
+                setIsReferralLocked(false);
+                showToast(`Welcome ${authenticatedUser.username}! Successfully authenticated.`);
+                setCurrentTab('mine');
+                try {
+                  window.history.replaceState(null, '', '/');
+                } catch (e) {}
+                loadAllData(true);
+              }}
+              initialMode={authModalMode}
+              initialReferralCode={lockedReferralCode}
+              isReferralLocked={isReferralLocked}
+            />
+          )}
+        </Suspense>
       </div>
     </div>
   );

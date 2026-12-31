@@ -101,17 +101,25 @@
   50% { transform: scale(1.06); opacity: 0.8; }
 }
 
+.mng-ticket-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 270px;
+}
+
 .animate-marquee {
   display: inline-block;
   white-space: nowrap;
+  will-change: transform;
   animation: marquee 24s linear infinite;
 }
 
 .mng-orbit-slow {
+  will-change: transform;
   animation: mng-orbit 18s linear infinite;
 }
 
 .mng-ring-breathe {
+  will-change: transform, opacity;
   animation: mng-ring-breathe 2.8s ease-in-out infinite;
 }
 
@@ -129,6 +137,9 @@ body {
   background-color: #07080b;
   color: #f7f3ea;
   -webkit-tap-highlight-color: transparent;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: manipulation;
 }
 
 .tabular-nums {

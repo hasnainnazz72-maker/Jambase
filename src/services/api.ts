@@ -81,6 +81,7 @@ export interface FinanceResponse {
     accountNumber: string;
     accountHolder: string;
     minDeposit: number;
+    isConfigured?: boolean;
   };
   ethiopianBanks?: string[];
   transactions: Transaction[];
@@ -97,6 +98,7 @@ export interface CurrencyConfigResponse {
     accountNumber: string;
     accountHolder: string;
     minDeposit: number;
+    isConfigured?: boolean;
   };
   ethiopianBanks: string[];
   config: PlatformCurrencyConfig;
@@ -409,6 +411,89 @@ export const api = {
     const res = await fetch('/api/currency-config');
     if (!res.ok) throw new Error('Failed to fetch currency configuration');
     return res.json();
+  },
+
+  async getBootstrap(): Promise<{
+    tickets: Ticket[];
+    categories: Category[];
+    artists: Artist[];
+    notices: PlatformNotice[];
+    etbVipTiers: VIPTier[];
+    config: PlatformCurrencyConfig;
+    cbeBankInfo?: CurrencyConfigResponse['cbeBankInfo'];
+    ethiopianBanks?: string[];
+  }> {
+    try {
+      const res = await fetch('/api/bootstrap');
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.success) {
+          try {
+            localStorage.setItem(
+              'mng_public_bootstrap_v1',
+              JSON.stringify({
+                ts: Date.now(),
+                tickets: data.tickets || [],
+                categories: data.categories || [],
+                artists: data.artists || [],
+                notices: data.notices || [],
+                etbVipTiers: data.etbVipTiers || [],
+                config: data.config || null,
+                cbeBankInfo: data.cbeBankInfo || null,
+                ethiopianBanks: data.ethiopianBanks || []
+              })
+            );
+          } catch {}
+          return data;
+        }
+      }
+    } catch {}
+
+    // Fallback to individual endpoints if server is older
+    const [tickets, artists, categories, notices, currencyCfg] = await Promise.all([
+      api.getTickets().catch(() => []),
+      api.getArtists().catch(() => []),
+      api.getCategories().catch(() => []),
+      api.getNotices().catch(() => []),
+      api.getCurrencyConfig().catch(() => null)
+    ]);
+    return {
+      tickets,
+      artists,
+      categories,
+      notices,
+      etbVipTiers: currencyCfg?.etbVipTiers || [],
+      config: currencyCfg?.config as PlatformCurrencyConfig,
+      cbeBankInfo: currencyCfg?.cbeBankInfo,
+      ethiopianBanks: currencyCfg?.ethiopianBanks
+    };
+  },
+
+  getCachedBootstrap(): {
+    tickets: Ticket[];
+    categories: Category[];
+    artists: Artist[];
+    notices: PlatformNotice[];
+    etbVipTiers: VIPTier[];
+    config: PlatformCurrencyConfig | null;
+  } | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem('mng_public_bootstrap_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return {
+        tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
+        categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+        artists: Array.isArray(parsed.artists) ? parsed.artists : [],
+        notices: Array.isArray(parsed.notices) ? parsed.notices : [],
+        etbVipTiers: Array.isArray(parsed.etbVipTiers) ? parsed.etbVipTiers : [],
+        config: parsed.config || null
+      };
+    } catch {
+      return null;
+    }
   },
 
   async getTickets(category?: string, search?: string): Promise<Ticket[]> {

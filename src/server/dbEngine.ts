@@ -160,6 +160,7 @@ class DatabaseManager {
   private inMemoryDb: PlatformDatabaseSchema;
   private autoBackupInterval: NodeJS.Timeout | null = null;
   private isSaving: boolean = false;
+  private isDirtySinceBackup: boolean = false;
 
   constructor() {
     this.inMemoryDb = this.loadDatabaseFromDisk();
@@ -402,14 +403,18 @@ class DatabaseManager {
       clearInterval(this.autoBackupInterval);
     }
 
-    // Run periodic auto backup every 5 minutes (300,000 ms)
+    // Run periodic auto backup every 5 minutes (300,000 ms) only when data changed
     this.autoBackupInterval = setInterval(() => {
+      if (!this.isDirtySinceBackup) return;
       try {
         this.createBackupSnapshot(this.inMemoryDb, 'automatic', 'Scheduled 5-minute automated VIP protection snapshot');
       } catch (err) {
         console.error('[VIP Data Protection] Auto-backup routine failed', err);
       }
     }, 5 * 60 * 1000);
+    if (typeof this.autoBackupInterval.unref === 'function') {
+      this.autoBackupInterval.unref();
+    }
   }
 
   /**
@@ -427,9 +432,12 @@ class DatabaseManager {
       const filename = `${snapshotId}.json`;
       const snapshotPath = path.join(BACKUPS_DIR, filename);
 
-      const dbCopy = JSON.parse(JSON.stringify(db));
-      const content = JSON.stringify(dbCopy, null, 2);
+      // Single-pass serialization avoids doubling memory & CPU on large databases
+      const content = JSON.stringify(db);
       const checksum = this.getChecksum(content);
+      if (type === 'automatic') {
+        this.isDirtySinceBackup = false;
+      }
 
       // Calculate totals separately for USD and ETB
       let totalBalances = 0;
@@ -742,8 +750,11 @@ class DatabaseManager {
     this.isSaving = true;
     try {
       const ok = this.writeDatabaseAtomic(this.inMemoryDb);
-      if (ok && triggerBackup) {
-        this.createBackupSnapshot(this.inMemoryDb, 'automatic', reason || 'Automatic state sync backup');
+      if (ok) {
+        this.isDirtySinceBackup = true;
+        if (triggerBackup) {
+          this.createBackupSnapshot(this.inMemoryDb, 'automatic', reason || 'Automatic state sync backup');
+        }
       }
       return ok;
     } finally {

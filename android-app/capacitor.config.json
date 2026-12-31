@@ -1,10 +1,10 @@
 {
   "appId": "com.mngmusic.app",
-  "appName": "MNG MUSIC",
+  "appName": "MNG Music",
   "webDir": "www",
   "bundledWebRuntime": false,
   "server": {
-    "url": "https://YOUR_NEW_DOMAIN",
+    "url": "https://mngmusic.uk",
     "cleartext": false,
     "androidScheme": "https"
   },

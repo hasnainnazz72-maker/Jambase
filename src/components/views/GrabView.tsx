@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Crown,
   Clock,
@@ -14,6 +14,7 @@ import { User, VIPTier, PlatformCurrencyConfig } from '../../types';
 import { api, IncomeResponse } from '../../services/api';
 import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
 import { MNG_MEDIA } from '../../data/mngMedia';
+import { UtcCountdown, getUtcCountdownString } from '../UtcClock';
 
 interface GrabViewProps {
   user: User | null;
@@ -34,7 +35,6 @@ export const GrabView: React.FC<GrabViewProps> = ({
   const [grabbing, setGrabbing] = useState(false);
   const [grabProgress, setGrabProgress] = useState(0);
   const [grabStatusText, setGrabStatusText] = useState('');
-  const [utcCountdown, setUtcCountdown] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; profit?: number } | null>(null);
 
   const workingBalance = user?.etbBalance ?? 0;
@@ -55,28 +55,13 @@ export const GrabView: React.FC<GrabViewProps> = ({
   const formatVal = (val: number) =>
     `${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`;
 
-  useEffect(() => {
-    const updateCountdown = () => {
-      const now = new Date();
-      const nextUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-      const diffMs = nextUtc.getTime() - now.getTime();
-      const hours = Math.floor(diffMs / (1000 * 60 * 60));
-      const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-      const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
-      setUtcCountdown(`${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
-    };
-    updateCountdown();
-    const interval = setInterval(updateCountdown, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
   const handleStartGrab = async () => {
     if (grabbing) return;
 
     if (isClaimedToday) {
       setFeedback({
         type: 'error',
-        message: `You have already completed today's ETB Grab (UTC ${todayUtc}). Next Grab unlocks in ${utcCountdown} (at 00:00:00 UTC).`
+        message: `You have already completed today's ETB Grab (UTC ${todayUtc}). Next Grab unlocks in ${getUtcCountdownString()} (at 00:00:00 UTC).`
       });
       return;
     }
@@ -221,7 +206,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
           <div className="inline-flex items-center gap-2 text-xs text-[#9BA3B4]">
             <Clock size={13} className="text-emerald-400" />
             <span>UTC Reset in</span>
-            <strong className="font-mono tabular-nums font-bold text-emerald-300">{utcCountdown}</strong>
+            <UtcCountdown className="font-mono tabular-nums font-bold text-emerald-300" />
           </div>
 
           <div className="py-3 flex flex-col items-center justify-center">

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { AppReleaseInfo } from '../../types';
+import { getCanonicalSiteUrl } from '../../utils/siteUrl';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -107,8 +108,7 @@ export const ApkReleaseManager: React.FC = () => {
   };
 
   const downloadUrlDisplay =
-    release?.absoluteDownloadUrl ||
-    (typeof window !== 'undefined' ? `${window.location.origin}/api/app/download` : '/api/app/download');
+    release?.absoluteDownloadUrl || `${getCanonicalSiteUrl()}/api/app/download`;
 
   return (
     <div className="space-y-5">

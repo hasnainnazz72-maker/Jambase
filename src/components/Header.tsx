@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Clock, Headphones } from 'lucide-react';
 import { User, TabType } from '../types';
 import { useLanguage } from '../i18n/LanguageContext';
 import { MngBrandMark } from './MngBrandMark';
+import { UtcClock } from './UtcClock';
 
 interface HeaderProps {
   user: User | null;
@@ -14,7 +15,7 @@ interface HeaderProps {
   onOpenAuthModal?: (mode: 'login' | 'register') => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   user,
   currentTab,
   onOpenNotifications,
@@ -23,21 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCustomerService,
   onOpenAuthModal
 }) => {
-  const [utcTime, setUtcTime] = useState('');
   const { t, currentLanguageOption } = useLanguage();
-
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      const hours = String(now.getUTCHours()).padStart(2, '0');
-      const mins = String(now.getUTCMinutes()).padStart(2, '0');
-      const secs = String(now.getUTCSeconds()).padStart(2, '0');
-      setUtcTime(`${hours}:${mins}:${secs} UTC`);
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, []);
 
   const isHomePage = currentTab === 'home';
   const displayVipLevel = user?.etbVipLevel ?? 1;
@@ -68,24 +55,20 @@ export const Header: React.FC<HeaderProps> = ({
         {isHomePage ? (
           <div className="flex flex-col min-w-0">
             <MngBrandMark size="xs" showWordmark={true} className="text-[13px]" />
-            {utcTime && (
-              <div className="flex items-center gap-1 text-[9px] font-mono tabular-nums text-[#8d96a8] leading-none mt-1 pl-[38px]">
-                <Clock size={8} className="text-[#D8B268] shrink-0" />
-                <span className="truncate">{utcTime}</span>
-              </div>
-            )}
+            <div className="flex items-center gap-1 text-[9px] font-mono tabular-nums text-[#8d96a8] leading-none mt-1 pl-[38px]">
+              <Clock size={8} className="text-[#D8B268] shrink-0" />
+              <UtcClock className="truncate" />
+            </div>
           </div>
         ) : (
           <div className="text-left min-w-0">
             <h2 className="font-display text-sm font-bold text-[#F7F3EA] tracking-wide truncate">
               {getTabTitle()}
             </h2>
-            {utcTime && (
-              <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#8d96a8]">
-                <Clock size={9} className="text-[#D8B268]" />
-                <span>{utcTime}</span>
-              </div>
-            )}
+            <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#8d96a8]">
+              <Clock size={9} className="text-[#D8B268]" />
+              <UtcClock />
+            </div>
           </div>
         )}
 
@@ -154,4 +137,4 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
     </header>
   );
-};
+});
