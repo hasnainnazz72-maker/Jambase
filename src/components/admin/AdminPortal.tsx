@@ -138,11 +138,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   // Verify session on mount
   useEffect(() => {
     const verifySession = async () => {
+      if (!api.getAdminToken()) {
+        setIsAuthenticated(false);
+        setCheckingAuth(false);
+        return;
+      }
       try {
         await api.adminVerify();
         setIsAuthenticated(true);
         loadDashboardData();
       } catch {
+        api.setAdminToken('');
         setIsAuthenticated(false);
       } finally {
         setCheckingAuth(false);
@@ -248,6 +254,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
       await api.adminLogout();
     } finally {
       setIsAuthenticated(false);
+      setOverview(null);
+      setActionMsg(null);
+      setLoginError(null);
       setUsername('');
       setPassword('');
     }

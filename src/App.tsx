@@ -44,13 +44,23 @@ import {
 } from './services/api';
 import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from './data/seedData';
 
+function isAdminLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const hash = window.location.hash.toLowerCase();
+  return (
+    path === '/admin' ||
+    path.startsWith('/admin/') ||
+    hash === '#admin' ||
+    hash === '#/admin' ||
+    hash.startsWith('#/admin/') ||
+    hash.startsWith('#admin/') ||
+    hash.startsWith('#/admin?')
+  );
+}
+
 export default function App() {
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const path = window.location.pathname.toLowerCase();
-    const hash = window.location.hash.toLowerCase();
-    return path.startsWith('/admin') || hash.startsWith('#/admin') || hash === '#admin';
-  });
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminLocation());
 
   const [isDownloadRoute, setIsDownloadRoute] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -122,6 +132,11 @@ export default function App() {
       }
     }
 
+    if (isAdminLocation()) {
+      setShowAuthModal(false);
+      return;
+    }
+
     const pathname = window.location.pathname.toLowerCase();
     const hash = window.location.hash.toLowerCase();
     const isExplicitRegister = pathname === '/register' || hash.startsWith('#/register') || hash === '#register';
@@ -185,7 +200,7 @@ export default function App() {
     const handleLocationChange = () => {
       const path = window.location.pathname.toLowerCase();
       const hash = window.location.hash.toLowerCase();
-      setIsAdminRoute(path.startsWith('/admin') || hash.startsWith('#/admin') || hash === '#admin');
+      setIsAdminRoute(isAdminLocation());
       setIsDownloadRoute(path.startsWith('/download') || hash.startsWith('#/download') || hash === '#download');
       handleRoutingAndReferral();
     };
@@ -350,18 +365,9 @@ export default function App() {
     }
   }, [loadTabPrivateData]);
 
-  // Block unauthorized regular members who try to navigate to admin URLs directly
-  useEffect(() => {
-    if (isAdminRoute && user && !user.isAdmin) {
-      if (window.history.pushState) {
-        window.history.pushState(null, '', '/');
-      } else {
-        window.location.hash = '';
-      }
-      setIsAdminRoute(false);
-      showToast('Access Denied: Administrative portal is restricted to authorized operators.');
-    }
-  }, [isAdminRoute, user, showToast]);
+  // Admin routes (/admin, #/admin) always render AdminPortal directly.
+  // Admin authentication is strictly enforced server-side via POST /api/admin/login and Bearer admin tokens,
+  // completely independent of any member session cached in the browser.
 
   useEffect(() => {
     if (!isAdminRoute) {

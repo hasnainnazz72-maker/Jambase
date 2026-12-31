@@ -52,7 +52,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /\.apk$/i],
+          navigateFallbackDenylist: [/^\/api\//, /^\/admin(\/|$)/i, /\.apk$/i],
           runtimeCaching: [
             {
               urlPattern: /^\/api\//,
