@@ -37,7 +37,7 @@ import {
   verifyPostDeployment,
   getVerificationStatus
 } from './src/server/deployGuard';
-import { getPublicBankConfig, getPublicTelebirrConfig } from './src/server/dbPaths';
+import { getPublicBankConfig, getPublicTelebirrConfig, getEnvTelegramConfig } from './src/server/dbPaths';
 import {
   APK_MIME_TYPE,
   MAX_APK_SIZE_BYTES,
@@ -2711,9 +2711,18 @@ app.post('/api/auth/register', (req, res) => {
 
 // GET Telegram Customer Service Configuration & Support Info
 app.get('/api/support/telegram', (req, res) => {
+  const fallback = getEnvTelegramConfig();
+  const username = (telegramSupportConfig?.username || '').trim() || fallback.username;
+  const link =
+    (telegramSupportConfig?.link || '').trim() ||
+    (username ? `https://t.me/${username.replace(/^@/, '')}` : fallback.link);
   res.json({
     success: true,
-    telegram: telegramSupportConfig
+    telegram: {
+      ...telegramSupportConfig,
+      username,
+      link
+    }
   });
 });
 

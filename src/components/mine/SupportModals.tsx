@@ -43,9 +43,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [sending, setSending] = useState(false);
   const [copiedTg, setCopiedTg] = useState(false);
 
+  const DEFAULT_TG_USERNAME = '@Daniel5589';
+  const DEFAULT_TG_LINK = 'https://t.me/Daniel5589';
+
   const [telegramConfig, setTelegramConfig] = useState({
-    username: '',
-    link: '',
+    username: DEFAULT_TG_USERNAME,
+    link: DEFAULT_TG_LINK,
     channelUsername: '',
     channelLink: ''
   });
@@ -60,11 +63,23 @@ export const SupportModal: React.FC<SupportModalProps> = ({
         .then(res => res.json())
         .then(data => {
           if (data.telegram) {
+            const rawUser = String(data.telegram.username || '').trim();
+            const username = rawUser
+              ? (rawUser.startsWith('@') ? rawUser : `@${rawUser}`)
+              : DEFAULT_TG_USERNAME;
+            const rawLink = String(data.telegram.link || '').trim();
+            const link = rawLink && /^https?:\/\/(t\.me|telegram\.me)\//i.test(rawLink)
+              ? rawLink
+              : `https://t.me/${username.replace(/^@/, '')}`;
+            const rawChanLink = String(data.telegram.channelLink || '').trim();
+            const channelLink = rawChanLink && /^https?:\/\/(t\.me|telegram\.me)\//i.test(rawChanLink)
+              ? rawChanLink
+              : '';
             setTelegramConfig({
-              username: data.telegram.username || '',
-              link: data.telegram.link || '',
+              username,
+              link,
               channelUsername: data.telegram.channelUsername || '',
-              channelLink: data.telegram.channelLink || ''
+              channelLink
             });
           }
         })
@@ -260,13 +275,21 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     </span>
                     <div>
                       <h4 className="text-sm font-extrabold text-white">VIP Telegram Support</h4>
-                      <p className="text-xs text-sky-400 font-bold">{telegramConfig.username}</p>
+                      <a
+                        href={telegramConfig.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-sky-400 hover:text-sky-300 underline decoration-sky-400/50 hover:decoration-sky-300 font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <span>{telegramConfig.username}</span>
+                        <ExternalLink size={11} />
+                      </a>
                     </div>
                   </div>
                   <a
                     href={telegramConfig.link}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="px-4 py-2 rounded-xl bg-[#0088cc] hover:bg-[#0099e6] text-white text-xs font-extrabold flex items-center gap-1.5 shadow-md shadow-[#0088cc]/30 transition-transform active:scale-95"
                   >
                     <span>Open Telegram</span>
@@ -276,7 +299,15 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#0088cc]/20 text-[11px]">
                   <span className="text-neutral-300">
-                    Official Telegram: <strong className="text-white font-mono">{telegramConfig.username}</strong>
+                    Official Telegram:{' '}
+                    <a
+                      href={telegramConfig.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-white hover:text-sky-300 underline decoration-white/40 hover:decoration-sky-300 font-mono font-bold transition-colors"
+                    >
+                      {telegramConfig.username}
+                    </a>
                   </span>
                   <button
                     onClick={handleCopyTelegram}
@@ -291,7 +322,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               <a
                 href={telegramConfig.link}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="w-full py-3 rounded-xl bg-[#0088cc]/15 hover:bg-[#0088cc]/30 border border-[#0088cc]/50 hover:border-[#0088cc] text-white font-bold text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.99] shadow-sm"
               >
                 <SendHorizontal size={16} className="text-[#0088cc]" />
@@ -302,7 +333,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 <a
                   href={telegramConfig.channelLink}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="w-full py-2.5 rounded-xl bg-[#121621] hover:bg-white/5 border border-white/10 text-neutral-300 font-semibold text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
                 >
                   <Volume2 size={14} className="text-[#d8b268]" />

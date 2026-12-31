@@ -98,13 +98,17 @@ export function getPublicTelebirrConfig(minDeposit: number = 2000): PublicBankCo
   };
 }
 
+export const DEFAULT_TELEGRAM_SUPPORT_USERNAME = '@Daniel5589';
+export const DEFAULT_TELEGRAM_SUPPORT_LINK = 'https://t.me/Daniel5589';
+
 export function getEnvTelegramConfig(): { username: string; link: string } {
-  const username = (process.env.TELEGRAM_SUPPORT_USERNAME || '').trim();
-  const link = (process.env.TELEGRAM_SUPPORT_LINK || '').trim();
-  return {
-    username: username || '',
-    link: link || (username ? `https://t.me/${username.replace(/^@/, '')}` : '')
-  };
+  const rawUsername = (process.env.TELEGRAM_SUPPORT_USERNAME || '').trim();
+  const rawLink = (process.env.TELEGRAM_SUPPORT_LINK || '').trim();
+  const username = rawUsername
+    ? (rawUsername.startsWith('@') ? rawUsername : `@${rawUsername}`)
+    : DEFAULT_TELEGRAM_SUPPORT_USERNAME;
+  const link = rawLink || `https://t.me/${username.replace(/^@/, '')}` || DEFAULT_TELEGRAM_SUPPORT_LINK;
+  return { username, link };
 }
 
 export const APK_PACKAGE_NAME = 'com.mngmusic.app';
