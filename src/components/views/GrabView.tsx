@@ -42,7 +42,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
   const currentVipLevel = user?.etbVipLevel ?? 1;
   const activeTierList = etbVipTiers.length > 0 ? etbVipTiers : ETB_VIP_TIERS;
   const matchedTier = activeTierList.find((t) => t.level === currentVipLevel) || activeTierList[0];
-  const dailyRate = matchedTier?.dailyRate ?? 0.02;
+  const dailyRate = matchedTier?.dailyRate ?? 0.03;
 
   // ETB VIP 5 yield base caps at 5,000,000 ETB per spec
   const eligibleBalance = Math.min(workingBalance, 5000000);
@@ -51,6 +51,10 @@ export const GrabView: React.FC<GrabViewProps> = ({
   const todayUtc = new Date().toISOString().slice(0, 10);
   const isClaimedToday = user?.lastProfitClaimDate_ETB === todayUtc;
   const todayProfit = user?.todayEtbProfit ?? (isClaimedToday ? estimatedDailyProfit : 0);
+  const totalAccumulatedProfit = user?.etbTotalVipProfit ?? user?.totalVipProfit ?? 0;
+  const nextCycleEligibleBase = Math.min(workingBalance, 5000000);
+  const nextCycleRate = (activeTierList.find((t) => workingBalance >= t.minBalance && (t.level === 5 || workingBalance < t.maxBalance)) || matchedTier)?.dailyRate ?? dailyRate;
+  const nextCycleEstimatedProfit = Number((nextCycleEligibleBase * nextCycleRate).toFixed(2));
 
   const formatVal = (val: number) =>
     `${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`;
@@ -154,7 +158,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
 
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
-            <span className="text-[10px] text-[#9BA3B4] block">Active ETB Balance</span>
+            <span className="text-[10px] text-[#9BA3B4] block">Compound Balance</span>
             <span className="font-mono tabular-nums text-[15px] font-bold mt-1 block truncate text-emerald-300">
               {formatVal(workingBalance)}
             </span>
@@ -164,12 +168,32 @@ export const GrabView: React.FC<GrabViewProps> = ({
           </div>
 
           <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
-            <span className="text-[10px] text-[#9BA3B4] block">Today's ETB Income</span>
+            <span className="text-[10px] text-[#9BA3B4] block">Daily Profit Rate</span>
+            <span className="font-mono tabular-nums text-[15px] font-bold mt-1 block truncate text-[#F0D395]">
+              {(dailyRate * 100).toFixed(1)}% / day
+            </span>
+            <span className="text-[10px] text-[#7e8799] mt-0.5 block">
+              ETB VIP {currentVipLevel} Auto-Compound
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
+            <span className="text-[10px] text-[#9BA3B4] block">Today's Profit</span>
             <span className={`font-mono tabular-nums text-[15px] font-bold mt-1 block truncate ${todayProfit > 0 ? 'text-emerald-400' : 'text-[#9BA3B4]'}`}>
               {todayProfit > 0 ? `+${formatVal(todayProfit)}` : formatVal(0)}
             </span>
             <span className="text-[10px] text-[#7e8799] mt-0.5 block">
-              Est. +{formatVal(estimatedDailyProfit)}
+              {isClaimedToday ? `Next est. +${formatVal(nextCycleEstimatedProfit)}` : `Est. +${formatVal(estimatedDailyProfit)}`}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-[#07090e]/75 border border-white/[0.07]">
+            <span className="text-[10px] text-[#9BA3B4] block">Total Accumulated Profit</span>
+            <span className={`font-mono tabular-nums text-[15px] font-bold mt-1 block truncate ${totalAccumulatedProfit > 0 ? 'text-[#F0D395]' : 'text-[#9BA3B4]'}`}>
+              +{formatVal(totalAccumulatedProfit)}
+            </span>
+            <span className="text-[10px] text-[#7e8799] mt-0.5 block">
+              All-time VIP yield
             </span>
           </div>
         </div>
@@ -392,8 +416,8 @@ export const GrabView: React.FC<GrabViewProps> = ({
         </div>
         <ul className="space-y-1.5 text-[11px] text-[#9BA3B4] leading-relaxed list-disc list-inside">
           <li><strong className="text-[#F7F3EA]">ETB Exclusive System:</strong> All balances, deposits, daily profits, commissions, and withdrawals operate in Ethiopian Birr (ETB).</li>
-          <li><strong className="text-[#F7F3EA]">Non-Overlapping ETB VIP Boundaries:</strong> VIP 1 (2k–99.9k), VIP 2 (100k–249.9k), VIP 3 (250k–499.9k), VIP 4 (500k–1.99M), VIP 5 (2M–5M ETB).</li>
-          <li><strong className="text-[#F7F3EA]">Daily Cycle:</strong> 1 ETB Grab available per UTC day (resets 00:00:00 UTC).</li>
+          <li><strong className="text-[#F7F3EA]">Non-Overlapping ETB VIP Boundaries:</strong> VIP 1 (2k–99.9k @ 3%), VIP 2 (100k–249.9k @ 4%), VIP 3 (250k–499.9k @ 5%), VIP 4 (500k–1.99M @ 6%), VIP 5 (2M–5M ETB @ 7%).</li>
+          <li><strong className="text-[#F7F3EA]">Automatic Daily Compounding:</strong> Credited once every 24-hour UTC cycle directly to your investment balance so the next day earns profit on profit.</li>
           <li><strong className="text-[#F7F3EA]">Team Task Commission:</strong> Level A (16%), Level B (8%), Level C (4%) credit automatically in ETB on completed tasks.</li>
         </ul>
       </section>

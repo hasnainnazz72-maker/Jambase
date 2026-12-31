@@ -72,11 +72,11 @@ export const VIP_TIERS: VIPTier[] = [
 /**
  * System B: Independent Ethiopian Birr (ETB) VIP Packages
  * Non-overlapping semi-open interval rule:
- * - VIP 1: 2,000 <= balance < 100,000 ETB (2.0% daily compound profit)
- * - VIP 2: 100,000 <= balance < 250,000 ETB (2.5% daily compound profit)
- * - VIP 3: 250,000 <= balance < 500,000 ETB (3.0% daily compound profit)
- * - VIP 4: 500,000 <= balance < 2,000,000 ETB (4.0% daily compound profit)
- * - VIP 5: 2,000,000 <= balance <= 5,000,000 ETB (5.0% daily compound profit; yields capped at 5,000,000 ETB base)
+ * - VIP 1: 2,000 <= balance < 100,000 ETB (3.0% daily compound profit)
+ * - VIP 2: 100,000 <= balance < 250,000 ETB (4.0% daily compound profit)
+ * - VIP 3: 250,000 <= balance < 500,000 ETB (5.0% daily compound profit)
+ * - VIP 4: 500,000 <= balance < 2,000,000 ETB (6.0% daily compound profit)
+ * - VIP 5: 2,000,000 <= balance <= 5,000,000 ETB (7.0% daily compound profit; yields capped at 5,000,000 ETB base)
  */
 export const ETB_VIP_TIERS: VIPTier[] = [
   {
@@ -85,8 +85,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
     minBalance: 2000,
     maxBalance: 100000,
     minDirectMembers: 0,
-    dailyRate: 0.02, // 2.0%
-    description: 'VIP 1: 2,000 – 99,999.99 ETB with 2.0% daily compound profit.',
+    dailyRate: 0.03, // 3.0%
+    description: 'VIP 1: 2,000 – 99,999.99 ETB with 3.0% daily compound profit.',
     color: '#E5A93C',
     badge: '★ ETB VIP 1'
   },
@@ -96,8 +96,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
     minBalance: 100000,
     maxBalance: 250000,
     minDirectMembers: 0,
-    dailyRate: 0.025, // 2.5%
-    description: 'VIP 2: 100,000 – 249,999.99 ETB with 2.5% daily compound profit.',
+    dailyRate: 0.04, // 4.0%
+    description: 'VIP 2: 100,000 – 249,999.99 ETB with 4.0% daily compound profit.',
     color: '#F59E0B',
     badge: '★★ ETB VIP 2'
   },
@@ -107,8 +107,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
     minBalance: 250000,
     maxBalance: 500000,
     minDirectMembers: 0,
-    dailyRate: 0.03, // 3.0%
-    description: 'VIP 3: 250,000 – 499,999.99 ETB with 3.0% daily compound profit.',
+    dailyRate: 0.05, // 5.0%
+    description: 'VIP 3: 250,000 – 499,999.99 ETB with 5.0% daily compound profit.',
     color: '#F97316',
     badge: '★★★ ETB VIP 3'
   },
@@ -118,8 +118,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
     minBalance: 500000,
     maxBalance: 2000000,
     minDirectMembers: 0,
-    dailyRate: 0.04, // 4.0%
-    description: 'VIP 4: 500,000 – 1,999,999.99 ETB with 4.0% daily compound profit.',
+    dailyRate: 0.06, // 6.0%
+    description: 'VIP 4: 500,000 – 1,999,999.99 ETB with 6.0% daily compound profit.',
     color: '#EF4444',
     badge: '★★★★ ETB VIP 4'
   },
@@ -129,8 +129,8 @@ export const ETB_VIP_TIERS: VIPTier[] = [
     minBalance: 2000000,
     maxBalance: 5000000,
     minDirectMembers: 0,
-    dailyRate: 0.05, // 5.0%
-    description: 'VIP 5: 2,000,000 – 5,000,000 ETB with 5.0% daily compound profit.',
+    dailyRate: 0.07, // 7.0%
+    description: 'VIP 5: 2,000,000 – 5,000,000 ETB with 7.0% daily compound profit.',
     color: '#A855F7',
     badge: '👑 ETB VIP 5'
   }
@@ -510,7 +510,7 @@ export const INITIAL_NOTICES: PlatformNotice[] = [
   {
     id: 'n-2',
     title: 'ETB VIP Structure & 3-Level Task Commissions Active',
-    content: 'VIP 1 (2,000–99,999.99 ETB @ 2.0%) up to VIP 5 (2,000,000–5,000,000 ETB @ 5.0%). Earn automatic ETB Task Commissions: Level A (16%), Level B (8%), and Level C (4%).',
+    content: 'VIP 1 (2,000–99,999.99 ETB @ 3.0%) up to VIP 5 (2,000,000–5,000,000 ETB @ 7.0%) with automatic daily compounding. Earn automatic ETB Task Commissions: Level A (16%), Level B (8%), and Level C (4%).',
     date: '2026-08-28',
     type: 'upgrade'
   },

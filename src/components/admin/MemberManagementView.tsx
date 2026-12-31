@@ -1723,11 +1723,11 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                     onChange={(e) => setEtbVipLevelValue(parseInt(e.target.value, 10))}
                     className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="1">ETB VIP 1 (2,000–100,000 ETB • 2.0%)</option>
-                    <option value="2">ETB VIP 2 (100,000–250,000 ETB • 2.5%)</option>
-                    <option value="3">ETB VIP 3 (250,000–500,000 ETB • 3.0%)</option>
-                    <option value="4">ETB VIP 4 (500,000–2,000,000 ETB • 4.0%)</option>
-                    <option value="5">ETB VIP 5 (2,000,000–5,000,000 ETB • 5.0%)</option>
+                    <option value="1">ETB VIP 1 (2,000–100,000 ETB • 3.0%)</option>
+                    <option value="2">ETB VIP 2 (100,000–250,000 ETB • 4.0%)</option>
+                    <option value="3">ETB VIP 3 (250,000–500,000 ETB • 5.0%)</option>
+                    <option value="4">ETB VIP 4 (500,000–2,000,000 ETB • 6.0%)</option>
+                    <option value="5">ETB VIP 5 (2,000,000–5,000,000 ETB • 7.0%)</option>
                   </select>
                 </div>
               </div>
@@ -1917,11 +1917,11 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                     onChange={(e) => setNewEtbVipLevel(parseInt(e.target.value, 10))}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-emerald-300 font-semibold text-xs"
                   >
-                    <option value="1">ETB VIP 1: 2,000–100,000 ETB (2.0%)</option>
-                    <option value="2">ETB VIP 2: 100,000–250,000 ETB (2.5%)</option>
-                    <option value="3">ETB VIP 3: 250,000–500,000 ETB (3.0%)</option>
-                    <option value="4">ETB VIP 4: 500,000–2,000,000 ETB (4.0%)</option>
-                    <option value="5">ETB VIP 5: 2,000,000–5,000,000 ETB (5.0%)</option>
+                    <option value="1">ETB VIP 1: 2,000–100,000 ETB (3.0%)</option>
+                    <option value="2">ETB VIP 2: 100,000–250,000 ETB (4.0%)</option>
+                    <option value="3">ETB VIP 3: 250,000–500,000 ETB (5.0%)</option>
+                    <option value="4">ETB VIP 4: 500,000–2,000,000 ETB (6.0%)</option>
+                    <option value="5">ETB VIP 5: 2,000,000–5,000,000 ETB (7.0%)</option>
                   </select>
                 </div>
               </div>

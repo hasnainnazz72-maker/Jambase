@@ -353,7 +353,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
 
         <div className="border-l border-white/[0.08] pl-3 min-w-0">
           <div className="font-mono tabular-nums text-xs font-bold text-[#F0D395] leading-none whitespace-nowrap">
-            2.0%–5.0%
+            3.0%–7.0%
           </div>
           <div className="text-[10px] text-[#9BA3B4] mt-1 whitespace-nowrap">Daily ETB Rate</div>
         </div>
@@ -419,7 +419,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
         <div className="flex-1 overflow-hidden mx-2.5 relative">
           <div className="whitespace-nowrap text-[11px] text-[#d6dce6] font-medium inline-block animate-marquee">
             {notices[0]?.title || 'MNG MUSIC — Ethiopian Birr (ETB) Local Bank System Active'} ·
-            Daily ETB VIP Income: 2.0%–5.0% via Grab ·
+            Daily ETB VIP Income: 3.0%–7.0% Auto-Compounding ·
             Direct Referral Milestone Rewards up to 50,000 ETB · 24/7 VIP Support · Reset at 00:00 UTC
           </div>
         </div>
@@ -628,7 +628,7 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
                 <p className="text-[11px] text-[#9BA3B4]">
                   Ticket purchase is closed. Daily VIP compound income is earned exclusively through the{' '}
                   <strong className="text-[#F7F3EA]">Grab</strong> feature. Maintain at least{' '}
-                  <strong className="text-[#F7F3EA]">2,000 ETB</strong> to qualify for ETB VIP 1 daily compound profits (2.0%–5.0%).
+                  <strong className="text-[#F7F3EA]">2,000 ETB</strong> to qualify for ETB VIP 1 daily compound profits (3.0%–7.0%).
                 </p>
               </div>
             </div>

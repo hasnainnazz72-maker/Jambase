@@ -83,7 +83,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const faqs = [
     {
       q: 'How is daily ETB income calculated?',
-      a: 'Daily income is calculated based on your eligible ETB balance multiplied by your active ETB VIP Tier rate (2.0% for VIP 1 up to 5.0% for VIP 5) and resets daily at 00:00 UTC.'
+      a: 'Daily income is calculated based on your eligible ETB balance multiplied by your active ETB VIP Tier rate (3.0% for VIP 1 up to 7.0% for VIP 5) and auto-compounds once per 24-hour UTC cycle.'
     },
     {
       q: 'What is the minimum ETB balance rule?',

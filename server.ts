@@ -267,11 +267,11 @@ function persistDb(reason?: string, triggerBackup: boolean = false) {
 
 /**
  * System B (ETB) VIP Tier Engine with strict non-overlapping semi-open intervals [min, nextMin):
- * - VIP 1: 2,000 <= balance < 100,000 ETB (2.0%)
- * - VIP 2: 100,000 <= balance < 250,000 ETB (2.5%)
- * - VIP 3: 250,000 <= balance < 500,000 ETB (3.0%)
- * - VIP 4: 500,000 <= balance < 2,000,000 ETB (4.0%)
- * - VIP 5: >= 2,000,000 ETB (5.0%, yield base capped at 5,000,000 ETB)
+ * - VIP 1: 2,000 <= balance < 100,000 ETB (3.0% daily compound profit)
+ * - VIP 2: 100,000 <= balance < 250,000 ETB (4.0% daily compound profit)
+ * - VIP 3: 250,000 <= balance < 500,000 ETB (5.0% daily compound profit)
+ * - VIP 4: 500,000 <= balance < 2,000,000 ETB (6.0% daily compound profit)
+ * - VIP 5: >= 2,000,000 ETB (7.0% daily compound profit, yield base capped at 5,000,000 ETB)
  */
 function computeEtbVipLevel(etbFunds: number): number {
   if (etbFunds >= 2000000) return 5;
@@ -1200,7 +1200,7 @@ app.get('/api/bootstrap', (req, res) => {
   const cbeBankInfo = getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
   const telebirrInfo = getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000);
   const config = { ...currencyConfig, etbCryptoWithdrawEnabled: false };
-  const etagSeed = `${db.lastUpdated || ''}|${tickets.length}|${categories.length}|${artists.length}|${notices.length}|${cbeBankInfo.accountNumber}|${telebirrInfo.accountNumber}|${config.etbMinDeposit}|${config.etbMinWithdrawal}`;
+  const etagSeed = `${db.lastUpdated || ''}|${tickets.length}|${categories.length}|${artists.length}|${notices.length}|${cbeBankInfo.accountNumber}|${telebirrInfo.accountNumber}|${config.etbMinDeposit}|${config.etbMinWithdrawal}|${ETB_VIP_TIERS.map(t => t.dailyRate).join(',')}`;
   const etag = `W/"${crypto.createHash('md5').update(etagSeed).digest('hex').slice(0, 12)}"`;
   res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   res.setHeader('ETag', etag);
@@ -1317,49 +1317,126 @@ app.post('/api/user/currency', (req, res) => {
   res.json({ success: true, activeCurrency: 'ETB', user });
 });
 
-// POST Claim Daily 24-Hour UTC Profit
-// STRICT USER RULES:
-// 1. Member can earn income ONCE A DAY (24-hour UTC reset).
-// 2. Everyone earns profit strictly according to their VIP level rate (VIP 1: 1.9%, VIP 2: 2.2%, VIP 3: 3.0%, VIP 4: 4.0%, VIP 5: 5.0%).
-// 3. Profit is calculated on AVAILABLE BALANCE of the active working wallet, NOT on isolated investment amounts.
-// 4. Compounding Profit: Every day as balance increases with profit/recharges, the daily profit grows automatically on the larger balance.
-// 5. USD users: minimum balance required to use Grab/Work = $10 USDT.
-// 6. ETB users: minimum balance required to use Grab/Work = 2,000 ETB.
-// 7. If the member has less than the required minimum balance in their respective wallet, Grab/Work must be disabled.
-// 8. Never convert or merge ETB balance into USD balance, or USD balance into ETB balance.
-const handleDailyProfitClaim = (req: express.Request, res: express.Response) => {
-  const targetId = resolveUserId(req);
-  if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
-  const user = recalculateUserState(targetId);
-  if (!user) return res.status(404).json({ error: 'User not found' });
+// Daily 24-Hour UTC Compound Profit Engine (Auto + Manual Grab unified)
+// STRICT RULES:
+// 1. Profit is credited ONCE per 24-hour UTC cycle per user (auto or manual share the exact same idempotent lock & date guard).
+// 2. Profit strictly follows the user's ETB VIP level rate:
+//    VIP 1: 3.0%, VIP 2: 4.0%, VIP 3: 5.0%, VIP 4: 6.0%, VIP 5: 7.0% daily compound profit.
+// 3. Profit is calculated on current available ETB investment balance (capped at 5,000,000 ETB base for VIP 5).
+// 4. Daily profit is automatically added to the ETB investment balance so the next UTC cycle compounds on profit + principal.
+// 5. Duplicate claims, concurrent requests, and duplicate transactions are strictly blocked.
+// 6. Existing 3-level ETB Task Commissions (Level A 16%, Level B 8%, Level C 4%) are preserved once per UTC cycle.
+const processingProfitUserIds = new Set<string>();
+let isAutoCompoundingRunning = false;
+let lastAutoCompoundRunAt: string | null = null;
+let lastAutoCompoundUtcDate: string | null = null;
+let lastAutoCompoundCreditedCount = 0;
 
-  if (user.status === 'suspended' || user.status === 'frozen') {
-    return res.status(403).json({ error: 'Account is restricted and cannot execute daily income tasks.' });
+function hasEtbVipProfitForUtcDate(userId: string, todayUtc: string): boolean {
+  const user = users[userId];
+  if (user?.lastProfitClaimDate_ETB === todayUtc) return true;
+
+  const deterministicTxId = `TXN-GRAB-ETB-${userId}-${todayUtc}`;
+  const deterministicIncId = `INC-GRAB-ETB-${userId}-${todayUtc}`;
+
+  const hasIncomeRecord = incomeRecords.some(
+    (r) =>
+      r.userId === userId &&
+      r.currency === 'ETB' &&
+      r.categoryType === 'vip_profit' &&
+      (r.id === deterministicIncId || (typeof r.timestamp === 'string' && r.timestamp.slice(0, 10) === todayUtc))
+  );
+  if (hasIncomeRecord) return true;
+
+  const hasTxRecord = transactions.some(
+    (t) =>
+      t.userId === userId &&
+      t.currency === 'ETB' &&
+      (t.type === 'vip_profit' || t.category === 'vip_profit') &&
+      (t.id === deterministicTxId || (typeof t.createdAt === 'string' && t.createdAt.slice(0, 10) === todayUtc))
+  );
+  return hasTxRecord;
+}
+
+type CompoundProfitResult =
+  | {
+      ok: true;
+      user: User;
+      dailyProfit: number;
+      eligibleBase: number;
+      appliedRate: number;
+      vipLevel: number;
+      newBalance: number;
+      taskCommissionsDistributed: number;
+      transactionId: string;
+      incomeId: string;
+      mode: 'auto' | 'manual';
+    }
+  | {
+      ok: false;
+      status: number;
+      code: 'not_found' | 'restricted' | 'in_progress' | 'already_claimed' | 'below_minimum' | 'zero_profit';
+      error: string;
+    };
+
+function creditDailyCompoundProfitForUser(
+  userId: string,
+  todayUtc: string,
+  mode: 'auto' | 'manual',
+  persistImmediately = true
+): CompoundProfitResult {
+  if (processingProfitUserIds.has(userId)) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'in_progress',
+      error: 'A daily profit calculation is already in progress for this account. Please wait a moment.'
+    };
   }
 
-  const requestedCurrency = String(req.body?.currency || req.query?.currency || 'ETB').toUpperCase();
-  if (requestedCurrency !== 'ETB') {
-    return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) is supported on MNG MUSIC.' });
-  }
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  processingProfitUserIds.add(userId);
+  try {
+    const user = recalculateUserState(userId);
+    if (!user) {
+      return { ok: false, status: 404, code: 'not_found', error: 'User not found' };
+    }
 
-  if (true) {
-    // Independent 24-hr UTC cycle for ETB
-    if (user.lastProfitClaimDate_ETB === todayUtc) {
-      return res.status(400).json({
-        error: `Daily ETB income can be earned only once a day. You have already claimed your ETB Grab income for UTC ${todayUtc}. Next daily ETB Grab unlocks at 00:00 UTC.`
-      });
+    if (user.status === 'suspended' || user.status === 'frozen') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'restricted',
+        error: 'Account is restricted and cannot execute daily income tasks.'
+      };
+    }
+
+    if (hasEtbVipProfitForUtcDate(user.id, todayUtc)) {
+      // Keep date marker synchronized if a matching record already exists for this UTC date
+      if (user.lastProfitClaimDate_ETB !== todayUtc) {
+        user.lastProfitClaimDate_ETB = todayUtc;
+        user.lastProfitClaimDate = todayUtc;
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: 'already_claimed',
+        error: `Daily ETB income can be earned only once a day. You have already received your ETB VIP compound profit for UTC ${todayUtc}. Next daily cycle unlocks at 00:00 UTC.`
+      };
     }
 
     const minEtb = currencyConfig.etbMinDeposit || 2000;
     const rawEtbAvailable = Number((user.etbBalance || 0).toFixed(2));
     if (rawEtbAvailable < minEtb) {
-      return res.status(400).json({
-        error: `Minimum ${minEtb.toLocaleString()} ETB Available Balance is required to use ETB Grab/Work. Your current ETB balance is ${rawEtbAvailable.toLocaleString()} ETB.`
-      });
+      return {
+        ok: false,
+        status: 400,
+        code: 'below_minimum',
+        error: `Minimum ${minEtb.toLocaleString()} ETB Available Balance is required to earn ETB VIP compound profit. Your current ETB balance is ${rawEtbAvailable.toLocaleString()} ETB.`
+      };
     }
 
-    const etbTierNum = user.etbVipLevel || computeEtbVipLevel(user.etbTotalAssets || rawEtbAvailable);
+    const rawLevel = user.etbVipLevel || computeEtbVipLevel(user.etbTotalAssets || rawEtbAvailable);
+    const etbTierNum = Math.min(5, Math.max(1, rawLevel));
     const tier = ETB_VIP_TIERS.find(t => t.level === etbTierNum) || ETB_VIP_TIERS[0];
     const appliedRate = tier.dailyRate;
 
@@ -1368,9 +1445,15 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     const dailyProfit = Number((eligibleBase * appliedRate).toFixed(2));
 
     if (dailyProfit <= 0) {
-      return res.status(400).json({ error: 'Available ETB balance is insufficient to generate profit.' });
+      return {
+        ok: false,
+        status: 400,
+        code: 'zero_profit',
+        error: 'Available ETB balance is insufficient to generate profit.'
+      };
     }
 
+    const nowIso = new Date().toISOString();
     const prevBalance = rawEtbAvailable;
     user.etbBalance = Number((rawEtbAvailable + dailyProfit).toFixed(2));
     user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
@@ -1379,17 +1462,19 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     user.etbTotalEarnedIncome = Number(((user.etbTotalEarnedIncome || 0) + dailyProfit).toFixed(2));
     user.lastProfitClaimDate_ETB = todayUtc;
     user.lastDailyIncomeDate = todayUtc;
-    user.lastIncomeCalculatedAt = new Date().toISOString();
+    user.lastIncomeCalculatedAt = nowIso;
 
-    const randomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
-    const txId = `TXN-GRAB-ETB-${Date.now()}-${randomSuffix}`;
-    const incId = `INC-GRAB-ETB-${todayUtc}-${randomSuffix}`;
+    // Deterministic unique IDs per user per UTC cycle prevent duplicate records
+    const txId = `TXN-GRAB-ETB-${user.id}-${todayUtc}`;
+    const incId = `INC-GRAB-ETB-${user.id}-${todayUtc}`;
     const newWorkingBalance = user.etbBalance;
+    const ratePct = (appliedRate * 100).toFixed(1);
+    const sourceLabel = mode === 'auto' ? 'Auto-Compounded' : 'Daily Compound Profit';
 
     incomeRecords.unshift({
       id: incId,
       userId: user.id,
-      ticketName: `ETB VIP ${etbTierNum} Daily Compound Profit (${(appliedRate * 100).toFixed(1)}%)`,
+      ticketName: `ETB VIP ${etbTierNum} ${sourceLabel} (${ratePct}%)`,
       categoryType: 'vip_profit',
       previousBalance: prevBalance,
       incomeAmount: dailyProfit,
@@ -1397,10 +1482,10 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
       vipLevel: etbTierNum,
       dailyRate: appliedRate,
       newBalance: newWorkingBalance,
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
       status: 'credited',
       transactionId: txId,
-      notes: `Daily ETB VIP ${etbTierNum} (${(appliedRate * 100).toFixed(1)}%) earned on ${eligibleBase.toLocaleString()} ETB eligible balance. Compounded to ${newWorkingBalance.toLocaleString()} ETB.`
+      notes: `${mode === 'auto' ? 'Automatic' : 'Manual'} daily ETB VIP ${etbTierNum} (${ratePct}%) earned on ${eligibleBase.toLocaleString()} ETB eligible balance. Compounded to ${newWorkingBalance.toLocaleString()} ETB.`
     });
 
     transactions.unshift({
@@ -1416,8 +1501,8 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
       newBalance: newWorkingBalance,
       status: 'completed',
       title: `ETB VIP ${etbTierNum} Daily Compound Profit`,
-      description: `+${dailyProfit.toLocaleString()} ETB earned (${(appliedRate * 100).toFixed(1)}% on ${eligibleBase.toLocaleString()} ETB). Credited to ETB wallet.`,
-      createdAt: new Date().toISOString()
+      description: `+${dailyProfit.toLocaleString()} ETB earned (${ratePct}% on ${eligibleBase.toLocaleString()} ETB, ${mode === 'auto' ? 'auto-compounded' : 'claimed'}). Credited to ETB wallet.`,
+      createdAt: nowIso
     });
 
     const taskCommissionResult = distributeTaskCommissions({
@@ -1430,22 +1515,140 @@ const handleDailyProfitClaim = (req: express.Request, res: express.Response) => 
     });
 
     recalculateUserState(user.id);
-    persistDb(`Daily ETB VIP Grab Claimed: +${dailyProfit} ETB by ${user.username}`);
 
-    return res.json({
-      success: true,
-      message: `ETB Grab Completed! Earned +${dailyProfit.toLocaleString()} ETB daily ETB VIP ${etbTierNum} compound profit on your ${eligibleBase.toLocaleString()} ETB balance.`,
-      totalCredited: dailyProfit,
-      totalProfit: dailyProfit,
-      currency: 'ETB',
-      baseBalance: eligibleBase,
+    if (persistImmediately) {
+      persistDb(
+        `Daily ETB VIP ${etbTierNum} Profit (${mode}): +${dailyProfit} ETB for ${user.username} (UTC ${todayUtc})`
+      );
+    }
+
+    return {
+      ok: true,
+      user,
+      dailyProfit,
+      eligibleBase,
       appliedRate,
       vipLevel: etbTierNum,
       newBalance: newWorkingBalance,
       taskCommissionsDistributed: taskCommissionResult.distributedCount,
-      user
-    });
+      transactionId: txId,
+      incomeId: incId,
+      mode
+    };
+  } finally {
+    processingProfitUserIds.delete(userId);
   }
+}
+
+function runAutomaticDailyCompounding(reason: 'scheduled' | 'admin' = 'scheduled') {
+  if (isAutoCompoundingRunning) {
+    return {
+      skipped: true,
+      reason: 'already_running',
+      utcDate: new Date().toISOString().slice(0, 10),
+      creditedCount: 0,
+      totalCreditedEtb: 0,
+      alreadyClaimedCount: 0,
+      ineligibleCount: 0
+    };
+  }
+
+  isAutoCompoundingRunning = true;
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  let creditedCount = 0;
+  let totalCreditedEtb = 0;
+  let alreadyClaimedCount = 0;
+  let ineligibleCount = 0;
+
+  try {
+    const userIds = Object.keys(users);
+    if (userIds.length === 0) {
+      return {
+        skipped: false,
+        reason,
+        utcDate: todayUtc,
+        creditedCount: 0,
+        totalCreditedEtb: 0,
+        alreadyClaimedCount: 0,
+        ineligibleCount: 0
+      };
+    }
+
+    for (const uid of userIds) {
+      const result = creditDailyCompoundProfitForUser(uid, todayUtc, 'auto', false);
+      if (result.ok === true) {
+        creditedCount += 1;
+        totalCreditedEtb = Number((totalCreditedEtb + result.dailyProfit).toFixed(2));
+      } else if (result.code === 'already_claimed') {
+        alreadyClaimedCount += 1;
+      } else {
+        ineligibleCount += 1;
+      }
+    }
+
+    lastAutoCompoundRunAt = new Date().toISOString();
+    lastAutoCompoundUtcDate = todayUtc;
+    lastAutoCompoundCreditedCount = creditedCount;
+
+    if (creditedCount > 0) {
+      persistDb(
+        `Auto Daily Compound Profit (${reason}): credited ${creditedCount} member(s), total +${totalCreditedEtb.toLocaleString()} ETB (UTC ${todayUtc})`
+      );
+      broadcastAdminActivity({
+        type: 'vip_auto_compound',
+        title: 'Automatic Daily Compound Profit Completed',
+        description: `UTC ${todayUtc}: Credited ${creditedCount} eligible member(s) with +${totalCreditedEtb.toLocaleString()} ETB total compound yield.`,
+        performedBy: reason === 'admin' ? 'Admin Trigger' : 'Auto-Compound Scheduler',
+        targetType: 'system',
+        data: { utcDate: todayUtc, creditedCount, totalCreditedEtb, alreadyClaimedCount, ineligibleCount }
+      });
+    }
+
+    return {
+      skipped: false,
+      reason,
+      utcDate: todayUtc,
+      creditedCount,
+      totalCreditedEtb,
+      alreadyClaimedCount,
+      ineligibleCount
+    };
+  } finally {
+    isAutoCompoundingRunning = false;
+  }
+}
+
+const handleDailyProfitClaim = (req: express.Request, res: express.Response) => {
+  const targetId = resolveUserId(req);
+  if (!targetId || !users[targetId]) {
+    return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
+  }
+
+  const requestedCurrency = String(req.body?.currency || req.query?.currency || 'ETB').toUpperCase();
+  if (requestedCurrency !== 'ETB') {
+    return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) is supported on MNG MUSIC.' });
+  }
+
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const result = creditDailyCompoundProfitForUser(targetId, todayUtc, 'manual', true);
+  if (result.ok === false) {
+    return res.status(result.status).json({ error: result.error, code: result.code });
+  }
+
+  return res.json({
+    success: true,
+    message: `ETB Grab Completed! Earned +${result.dailyProfit.toLocaleString()} ETB daily ETB VIP ${result.vipLevel} (${(result.appliedRate * 100).toFixed(1)}%) compound profit on your ${result.eligibleBase.toLocaleString()} ETB balance.`,
+    totalCredited: result.dailyProfit,
+    totalProfit: result.dailyProfit,
+    currency: 'ETB',
+    baseBalance: result.eligibleBase,
+    appliedRate: result.appliedRate,
+    vipLevel: result.vipLevel,
+    newBalance: result.newBalance,
+    transactionId: result.transactionId,
+    taskCommissionsDistributed: result.taskCommissionsDistributed,
+    user: result.user
+  });
 };
 
 app.post('/api/grab', handleDailyProfitClaim);
@@ -1453,6 +1656,18 @@ app.post('/api/grab/execute', handleDailyProfitClaim);
 app.post('/api/tickets/claim-profit', handleDailyProfitClaim);
 app.post('/api/income/claim-daily', handleDailyProfitClaim);
 app.post('/api/income/claim-daily-vip', handleDailyProfitClaim);
+
+// Admin: idempotently trigger or inspect automatic daily compounding cycle
+app.post('/api/admin/vip/run-auto-compound', requireAdminAuth, (_req, res) => {
+  const summary = runAutomaticDailyCompounding('admin');
+  return res.json({
+    success: true,
+    ...summary,
+    lastAutoCompoundRunAt,
+    lastAutoCompoundUtcDate,
+    lastAutoCompoundCreditedCount
+  });
+});
 
 // GET Separate ETB Ledger Breakdown API
 app.get('/api/ledger/breakdown', (req, res) => {
@@ -4622,6 +4837,25 @@ async function startServer() {
     console.log(`[DeployGuard] Server start verification: ${postReport.status}. Protected ${postReport.currentMemberCount} members (${postReport.currentTotalEtb.toLocaleString()} ETB, $${postReport.currentTotalUsd.toFixed(2)} USDT).`);
   } catch (e) {
     console.error('[DeployGuard] Server start verification exception:', e);
+  }
+
+  // Schedule automatic daily compounding once per 24-hour UTC cycle
+  if (process.env.AUTO_COMPOUND_ENABLED !== 'false') {
+    const rawInterval = Number(process.env.AUTO_COMPOUND_INTERVAL_MS);
+    const intervalMs = Number.isFinite(rawInterval) && rawInterval >= 60000 ? rawInterval : 5 * 60 * 1000;
+    const autoCompoundTimer = setInterval(() => {
+      try {
+        const res = runAutomaticDailyCompounding('scheduled');
+        if (!res.skipped && res.creditedCount > 0) {
+          console.log(`[AutoCompound] Credited ${res.creditedCount} member(s) (+${res.totalCreditedEtb.toLocaleString()} ETB) for UTC ${res.utcDate}.`);
+        }
+      } catch (err) {
+        console.error('[AutoCompound] Scheduled daily compounding error:', err);
+      }
+    }, intervalMs);
+    if (typeof autoCompoundTimer.unref === 'function') {
+      autoCompoundTimer.unref();
+    }
   }
 
   app.listen(PORT, '0.0.0.0', () => {

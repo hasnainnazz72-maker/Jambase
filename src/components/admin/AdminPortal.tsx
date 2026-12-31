@@ -1037,11 +1037,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 {[
-                  { key: 'vip1', title: 'ETB VIP 1', range: '2,000 – < 100,000 ETB', rate: '2.0% / day' },
-                  { key: 'vip2', title: 'ETB VIP 2', range: '100,000 – < 250,000 ETB', rate: '2.5% / day' },
-                  { key: 'vip3', title: 'ETB VIP 3', range: '250,000 – < 500,000 ETB', rate: '3.0% / day' },
-                  { key: 'vip4', title: 'ETB VIP 4', range: '500,000 – < 2,000,000 ETB', rate: '4.0% / day' },
-                  { key: 'vip5', title: 'ETB VIP 5', range: '2,000,000 – 5,000,000 ETB', rate: '5.0% / day' }
+                  { key: 'vip1', title: 'ETB VIP 1', range: '2,000 – < 100,000 ETB', rate: '3.0% / day' },
+                  { key: 'vip2', title: 'ETB VIP 2', range: '100,000 – < 250,000 ETB', rate: '4.0% / day' },
+                  { key: 'vip3', title: 'ETB VIP 3', range: '250,000 – < 500,000 ETB', rate: '5.0% / day' },
+                  { key: 'vip4', title: 'ETB VIP 4', range: '500,000 – < 2,000,000 ETB', rate: '6.0% / day' },
+                  { key: 'vip5', title: 'ETB VIP 5', range: '2,000,000 – 5,000,000 ETB', rate: '7.0% / day' }
                 ].map((tier) => (
                   <div key={tier.key} className="p-3.5 rounded-2xl bg-black/50 border border-neutral-800 space-y-1">
                     <div className="flex items-center justify-between">

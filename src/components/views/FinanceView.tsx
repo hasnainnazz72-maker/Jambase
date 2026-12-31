@@ -617,7 +617,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               />
             </div>
             <span className="text-[10px] text-neutral-400 mt-1 block">
-              Minimum deposit is {minEtbDeposit.toLocaleString()} ETB (qualifies for ETB VIP 1 at 2% daily profit).
+              Minimum deposit is {minEtbDeposit.toLocaleString()} ETB (qualifies for ETB VIP 1 at 3% daily compound profit).
             </span>
           </div>
 
