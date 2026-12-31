@@ -1,0 +1,22 @@
+{
+  "appName": "MNG MUSIC",
+  "packageName": "com.mngmusic.app",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "fileName": "MNG-MUSIC-v1.0.0.apk",
+  "fileSizeBytes": 156893,
+  "sha256": "8f391e87a66937f174d564b36f0f595ef885b4eab971eae6e08af4a94f36348a",
+  "releaseDate": "2026-12-30",
+  "releaseNotes": [
+    "Official signed MNG MUSIC Android APK v1.0.0 (package: com.mngmusic.app)",
+    "Full ETB-only wallet, CBE local bank deposits, slip photo upload & withdrawals",
+    "Daily ETB VIP Grab compound profits, tasks & direct referral milestones",
+    "Team task commissions (16% / 8% / 4%), Telegram support link & auto-update check",
+    "Royal Obsidian & Champagne Gold launcher icon, splash screen & offline recovery"
+  ],
+  "minAndroidVersion": "Android 7.0+",
+  "signed": true,
+  "downloadCount": 0,
+  "uploadedAt": "2026-12-30T16:06:22.199Z",
+  "uploadedBy": "system-release-build"
+}

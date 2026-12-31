@@ -1,0 +1,117 @@
+name: Build Signed MNG MUSIC Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+      version_code:
+        description: 'Integer version code (increment on every update)'
+        required: true
+        default: '1'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure live HTTPS domain & version
+        working-directory: android-app
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "ERROR: Repository secret APP_URL is required (e.g. https://yourdomain.com)"
+            exit 1
+          fi
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            cfg.server.url = process.env.APP_URL.replace(/\/+$/, '');
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2));
+          "
+
+      - name: Install Capacitor & scaffold Android project
+        working-directory: android-app
+        run: |
+          npm install
+          npx cap add android
+          # Copy MNG MUSIC launcher icon across mipmap densities
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          for spec in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            dir="${spec%%:*}"
+            size="${spec##*:}"
+            mkdir -p "android/app/src/main/res/mipmap-${dir}"
+            convert ../public/pwa-512x512.png -resize "${size}x${size}" "android/app/src/main/res/mipmap-${dir}/ic_launcher.png"
+            convert ../public/pwa-maskable-512x512.png -resize "${size}x${size}" "android/app/src/main/res/mipmap-${dir}/ic_launcher_round.png"
+            convert ../public/pwa-maskable-512x512.png -resize "${size}x${size}" "android/app/src/main/res/mipmap-${dir}/ic_launcher_foreground.png"
+          done
+          npx cap sync android
+
+      - name: Set Android versionName and versionCode
+        working-directory: android-app
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          sed -i "s/versionCode [0-9]\+/versionCode ${VERSION_CODE}/g" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/g" android/app/build.gradle
+
+      - name: Build unsigned release APK
+        working-directory: android-app/android
+        run: ./gradlew assembleRelease
+
+      - name: Align & sign release APK
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is required to produce a signed release APK."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.jks
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/zipalign" -f -v 4 \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            "MNG-MUSIC-v${VERSION_NAME}-aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release.jks \
+            --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+            --ks-key-alias "${KEY_ALIAS}" \
+            --key-pass "pass:${KEY_PASSWORD}" \
+            --out "MNG-MUSIC-v${VERSION_NAME}.apk" \
+            "MNG-MUSIC-v${VERSION_NAME}-aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "MNG-MUSIC-v${VERSION_NAME}.apk"
+          sha256sum "MNG-MUSIC-v${VERSION_NAME}.apk"
+          rm -f release.jks "MNG-MUSIC-v${VERSION_NAME}-aligned.apk"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MNG-MUSIC-v${{ inputs.version_name }}-apk
+          path: android-app/MNG-MUSIC-v${{ inputs.version_name }}.apk

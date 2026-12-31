@@ -64,3 +64,23 @@ export function getEnvTelegramConfig(): { username: string; link: string } {
     link: link || (username ? `https://t.me/${username.replace(/^@/, '')}` : '')
   };
 }
+
+export const APK_PACKAGE_NAME = 'com.mngmusic.app';
+
+/**
+ * Resolves the dedicated Android APK release storage directory.
+ * Defaults to `apk_releases` (separate from the database directory).
+ * Set APK_DIR in `.env` on production hosting to point to a persistent volume.
+ */
+export function getApkDir(): string {
+  const configured = (process.env.APK_DIR || '').trim();
+  if (configured) {
+    return path.isAbsolute(configured) ? configured : path.join(process.cwd(), configured);
+  }
+  return path.join(process.cwd(), 'apk_releases');
+}
+
+export function getApkManifestPath(): string {
+  return path.join(getApkDir(), 'release.json');
+}
+

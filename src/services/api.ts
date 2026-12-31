@@ -20,7 +20,9 @@ import {
   CurrencyCode,
   PlatformCurrencyConfig,
   TaskCommissionRecord,
-  TasksDashboardResponse
+  TasksDashboardResponse,
+  AppReleaseInfo,
+  AppUpdateCheckResponse
 } from '../types';
 
 export interface IncomeWalletSnapshot {
@@ -1192,5 +1194,58 @@ export const api = {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to load ETB financial report');
     return data;
+  },
+
+  // ==========================================
+  // ANDROID APK DISTRIBUTION & AUTO-UPDATE APIs
+  // ==========================================
+  async getAppRelease(): Promise<AppReleaseInfo> {
+    const res = await fetch('/api/app/release', { cache: 'no-store' });
+    const data = await safeJson(res, 'Failed to load Android app release info');
+    return data as AppReleaseInfo;
+  },
+
+  async checkAppUpdate(versionCode: number): Promise<AppUpdateCheckResponse> {
+    const res = await fetch(`/api/app/check-update?versionCode=${encodeURIComponent(String(versionCode))}`, {
+      cache: 'no-store'
+    });
+    const data = await safeJson(res, 'Failed to check for app updates');
+    return data as AppUpdateCheckResponse;
+  },
+
+  async uploadAdminApkRelease(params: {
+    file: File;
+    versionName: string;
+    versionCode: number;
+    minAndroidVersion?: string;
+    releaseNotes: string[];
+  }): Promise<{ success: boolean; message: string; release: AppReleaseInfo }> {
+    const token = getAdminToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'X-APK-Version': params.versionName.trim(),
+      'X-APK-Version-Code': String(params.versionCode),
+      'X-APK-Min-Android': (params.minAndroidVersion || 'Android 8.0+').trim(),
+      'X-APK-Notes': params.releaseNotes.map(n => n.trim()).filter(Boolean).join('||')
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+      headers['X-Admin-Token'] = token;
+    }
+
+    const res = await fetch('/api/admin/app/release-binary', {
+      method: 'POST',
+      headers,
+      body: params.file
+    });
+    return await safeJson(res, 'Failed to upload Android APK release');
+  },
+
+  async deleteAdminApkRelease(): Promise<{ success: boolean; message: string; release: AppReleaseInfo }> {
+    const res = await fetch('/api/admin/app/release', {
+      method: 'DELETE',
+      headers: getAdminHeaders()
+    });
+    return await safeJson(res, 'Failed to remove Android APK release');
   }
 };

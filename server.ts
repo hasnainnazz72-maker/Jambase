@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
@@ -36,6 +37,15 @@ import {
   getVerificationStatus
 } from './src/server/deployGuard';
 import { getPublicBankConfig } from './src/server/dbPaths';
+import {
+  APK_MIME_TYPE,
+  MAX_APK_SIZE_BYTES,
+  getPublicApkRelease,
+  getActiveApkFile,
+  incrementApkDownloadCount,
+  saveApkReleaseFromBuffer,
+  deleteCurrentApkRelease
+} from './src/server/apkReleaseStore';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -4005,6 +4015,235 @@ app.put('/api/user/security', (req, res) => {
 
   persistDb(`User Security Updated: ${user.username}`);
   res.json({ success: true, message: 'Security preferences updated', user });
+});
+
+// ==========================================
+// ANDROID APK DISTRIBUTION & AUTO-UPDATE ROUTES
+// Serves ONLY real signed APK files stored in APK_DIR (never fake links)
+// ==========================================
+const getRequestOriginHint = (req: express.Request): string => {
+  const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
+  return host ? `${proto}://${host}` : '';
+};
+
+// Public: Latest APK Release Metadata (checks real file existence on disk)
+app.get('/api/app/release', (req, res) => {
+  const release = getPublicApkRelease(getRequestOriginHint(req));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    ...release
+  });
+});
+
+// Public: Auto-Update Check (compares client versionCode against latest uploaded APK)
+app.get('/api/app/check-update', (req, res) => {
+  const parsed = Number.parseInt(String(req.query.versionCode ?? '0'), 10);
+  const currentVersionCode = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  const latestRelease = getPublicApkRelease(getRequestOriginHint(req));
+  const updateAvailable = latestRelease.available && latestRelease.versionCode > currentVersionCode;
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    updateAvailable,
+    currentVersionCode,
+    latestRelease
+  });
+});
+
+// Public: Direct Android APK Download (Chrome-compatible streaming + HTTP Range resume)
+app.get('/api/app/download', (req, res) => {
+  const active = getActiveApkFile();
+  if (!active) {
+    return res.status(404).json({
+      success: false,
+      available: false,
+      error: 'No signed MNG MUSIC Android APK is currently uploaded on this server.'
+    });
+  }
+
+  const { filePath, manifest, fileSizeBytes } = active;
+  const rangeHeader = req.headers.range;
+  const commonHeaders: Record<string, string | number> = {
+    'Content-Type': APK_MIME_TYPE,
+    'Content-Disposition': `attachment; filename="${manifest.fileName}"`,
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+    'X-APK-SHA256': manifest.sha256,
+    'X-APK-Version': manifest.versionName,
+    'X-APK-Version-Code': String(manifest.versionCode),
+    'ETag': `"${manifest.sha256}"`,
+    'Cache-Control': 'public, max-age=300'
+  };
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (!match) {
+      res.setHeader('Content-Range', `bytes */${fileSizeBytes}`);
+      return res.status(416).end();
+    }
+    const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+    const end = match[2] ? Number.parseInt(match[2], 10) : fileSizeBytes - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start < 0 || end >= fileSizeBytes) {
+      res.setHeader('Content-Range', `bytes */${fileSizeBytes}`);
+      return res.status(416).end();
+    }
+    if (start === 0) {
+      incrementApkDownloadCount();
+    }
+    res.writeHead(206, {
+      ...commonHeaders,
+      'Content-Range': `bytes ${start}-${end}/${fileSizeBytes}`,
+      'Content-Length': end - start + 1
+    });
+    const stream = fs.createReadStream(filePath, { start, end });
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.end();
+    });
+    return stream.pipe(res);
+  }
+
+  incrementApkDownloadCount();
+  res.writeHead(200, {
+    ...commonHeaders,
+    'Content-Length': fileSizeBytes
+  });
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) res.status(500).end();
+    else res.end();
+  });
+  return stream.pipe(res);
+});
+
+// Admin: Upload Signed APK as raw binary stream (recommended for 10–100 MB APKs & CI/CD)
+app.post(
+  '/api/admin/app/release-binary',
+  requireAdminAuth,
+  express.raw({
+    type: [APK_MIME_TYPE, 'application/octet-stream'],
+    limit: MAX_APK_SIZE_BYTES
+  }),
+  (req, res) => {
+    try {
+      const buffer = req.body;
+      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        return res.status(400).json({ success: false, error: 'Missing raw APK file body.' });
+      }
+      const versionName = String(req.headers['x-apk-version'] || req.query.versionName || '').trim();
+      const versionCode = Number.parseInt(String(req.headers['x-apk-version-code'] || req.query.versionCode || ''), 10);
+      const minAndroidVersion = String(req.headers['x-apk-min-android'] || req.query.minAndroidVersion || 'Android 8.0+').trim();
+      const releaseDate = String(req.headers['x-apk-release-date'] || req.query.releaseDate || '').trim();
+      const rawNotes = String(req.headers['x-apk-notes'] || req.query.releaseNotes || '').trim();
+      const releaseNotes = rawNotes
+        ? rawNotes.split('||').map(s => s.trim()).filter(Boolean)
+        : [];
+      const adminOperator = (req as any).adminUser?.username || 'admin';
+
+      const release = saveApkReleaseFromBuffer({
+        buffer,
+        versionName,
+        versionCode,
+        releaseNotes,
+        minAndroidVersion,
+        releaseDate: releaseDate || undefined,
+        uploadedBy: adminOperator,
+        originHint: getRequestOriginHint(req),
+        signed: true
+      });
+
+      broadcastAdminActivity({
+        type: 'APK_RELEASE_UPLOADED',
+        title: `Signed APK v${release.versionName} Published`,
+        description: `Uploaded ${release.fileName} (${release.fileSizeBytes} bytes, SHA-256: ${release.sha256})`,
+        performedBy: adminOperator,
+        targetType: 'system',
+        targetId: `v${release.versionName}`
+      });
+
+      return res.json({
+        success: true,
+        message: `Published MNG MUSIC v${release.versionName} APK successfully.`,
+        release
+      });
+    } catch (err: any) {
+      return res.status(400).json({ success: false, error: err?.message || 'Failed to save APK release.' });
+    }
+  }
+);
+
+// Admin: Upload Signed APK via base64 JSON payload (fallback for smaller clients)
+app.post('/api/admin/app/release', requireAdminAuth, (req, res) => {
+  try {
+    const { apkBase64, versionName, versionCode, releaseNotes, minAndroidVersion, releaseDate } = req.body || {};
+    if (!apkBase64 || typeof apkBase64 !== 'string') {
+      return res.status(400).json({ success: false, error: 'Missing APK file data.' });
+    }
+    const cleanedBase64 = apkBase64.includes(',') ? apkBase64.split(',').pop() || '' : apkBase64;
+    const buffer = Buffer.from(cleanedBase64, 'base64');
+    const adminOperator = (req as any).adminUser?.username || 'admin';
+
+    const parsedNotes = Array.isArray(releaseNotes)
+      ? releaseNotes.map(String)
+      : typeof releaseNotes === 'string'
+      ? releaseNotes.split('\n').map(s => s.trim()).filter(Boolean)
+      : [];
+
+    const release = saveApkReleaseFromBuffer({
+      buffer,
+      versionName: String(versionName || ''),
+      versionCode: Number(versionCode),
+      releaseNotes: parsedNotes,
+      minAndroidVersion: String(minAndroidVersion || 'Android 8.0+'),
+      releaseDate: releaseDate ? String(releaseDate) : undefined,
+      uploadedBy: adminOperator,
+      originHint: getRequestOriginHint(req),
+      signed: true
+    });
+
+    broadcastAdminActivity({
+      type: 'APK_RELEASE_UPLOADED',
+      title: `Signed APK v${release.versionName} Published`,
+      description: `Uploaded ${release.fileName} (${release.fileSizeBytes} bytes, SHA-256: ${release.sha256})`,
+      performedBy: adminOperator,
+      targetType: 'system',
+      targetId: `v${release.versionName}`
+    });
+
+    return res.json({
+      success: true,
+      message: `Published MNG MUSIC v${release.versionName} APK successfully.`,
+      release
+    });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || 'Failed to publish APK release.' });
+  }
+});
+
+// Admin: Remove currently hosted APK release
+app.delete('/api/admin/app/release', requireAdminAuth, (req, res) => {
+  try {
+    const adminOperator = (req as any).adminUser?.username || 'admin';
+    deleteCurrentApkRelease();
+    broadcastAdminActivity({
+      type: 'APK_RELEASE_REMOVED',
+      title: 'Android APK Release Removed',
+      description: 'Removed active APK release from server storage.',
+      performedBy: adminOperator,
+      targetType: 'system',
+      targetId: 'apk'
+    });
+    return res.json({
+      success: true,
+      message: 'Active APK release removed from server storage.',
+      release: getPublicApkRelease(getRequestOriginHint(req))
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to remove APK release.' });
+  }
 });
 
 // ==========================================

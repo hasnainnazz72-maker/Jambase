@@ -56,7 +56,7 @@ server {
     listen 80;
     server_name your-new-domain.com www.your-new-domain.com;
 
-    client_max_body_size 64M;
+    client_max_body_size 100M;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
@@ -78,9 +78,21 @@ sudo certbot --nginx -d your-new-domain.com -d www.your-new-domain.com
 ```
 Note: `proxy_buffering off;` keeps the Admin Panel live SSE event stream (`/api/admin/events`) instant.
 
-## 5. Post-Launch Checklist
+## 5. Android APK Hosting & Download Configuration
+- Set `APK_DIR` in `.env` (defaults to `apk_releases/`) to a writable persistent volume on your hosting server.
+- Build and sign your production `.apk` (package `com.mngmusic.app`) using `android-app/README.md` or the GitHub Actions workflow `.github/workflows/build-android-apk.yml`.
+- Upload the signed `.apk` in **Admin Portal → Android APK** (up to 100 MB raw binary upload).
+- Direct HTTPS download endpoints served automatically:
+  - Download page: `https://your-new-domain.com/download`
+  - Direct APK file: `https://your-new-domain.com/api/app/download` (`Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment`, `Accept-Ranges: bytes`, `X-APK-SHA256`, `X-Content-Type-Options: nosniff`)
+  - Release & update check API: `https://your-new-domain.com/api/app/release` and `/api/app/check-update?versionCode=<n>`
+- For faster global Chrome downloads, place Cloudflare (with SSL Full/Strict) in front of your domain and allow caching on `/api/app/download` (`Cache-Control: public, max-age=300` is already set).
+
+## 6. Post-Launch Checklist
 1. Log in to `/admin` using `ADMIN_USERNAME` and `ADMIN_PASSWORD`.
 2. Confirm all counters start at `0` (Total Users, Active Users, Total Deposits, Total Withdrawals, Referral Rewards, ETB Transactions).
 3. Verify your real Ethiopian local bank deposit details appear under **ETB Finance & Settings**.
 4. Configure Telegram support handle (if used) and publish your initial concert passes in **Concert & Ticket Hub**.
-5. Test one member registration, invite link domain, deposit submission, and withdrawal flow before opening publicly.
+5. Upload your signed `.apk` under **Android APK**, then test downloading and installing from `https://your-new-domain.com/download` on an Android phone in Google Chrome.
+6. Test one member registration, invite link domain, deposit submission, and withdrawal flow before opening publicly.
+

@@ -15,7 +15,8 @@ import {
   LayoutGrid,
   GalleryHorizontal,
   MapPin,
-  Calendar
+  Calendar,
+  Download
 } from 'lucide-react';
 import { Ticket, Artist, Category, PlatformNotice, User } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -30,6 +31,7 @@ interface HomeViewProps {
   onSelectTicket: (ticket: Ticket) => void;
   onPlayTrack: (ticket: Ticket) => void;
   onNavigateTab: (tab: any) => void;
+  onOpenDownloadApp?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -38,7 +40,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   user,
   onSelectTicket,
   onPlayTrack,
-  onNavigateTab
+  onNavigateTab,
+  onOpenDownloadApp
 }) => {
   const { t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -354,6 +357,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span>VIP Grab</span>
         </button>
       </section>
+
+      {/* 2B. OFFICIAL ANDROID APP DOWNLOAD LINK */}
+      {onOpenDownloadApp && (
+        <button
+          type="button"
+          onClick={onOpenDownloadApp}
+          className="w-full rounded-2xl bg-[#101420] hover:bg-[#151a2a] border border-emerald-500/25 hover:border-emerald-500/50 px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors group text-left"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-emerald-950/70 border border-emerald-500/35 flex items-center justify-center text-emerald-300 shrink-0">
+              <Download size={14} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#F7F3EA] group-hover:text-emerald-200 transition-colors truncate">
+                Get MNG MUSIC Android App
+              </div>
+              <div className="text-[10px] text-[#9BA3B4] truncate">
+                Direct Chrome download &amp; instant install
+              </div>
+            </div>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-0.5 shrink-0">
+            Download
+            <ChevronRight size={14} />
+          </span>
+        </button>
+      )}
 
       {/* 3. 24-HOUR ANNOUNCEMENT & VOICE BROADCAST BAR */}
       <div

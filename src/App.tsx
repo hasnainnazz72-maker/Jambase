@@ -13,6 +13,8 @@ import { SupportModal } from './components/mine/SupportModals';
 import { LanguageSelectorModal } from './components/LanguageSelectorModal';
 import { AdminPortal } from './components/admin/AdminPortal';
 import { AuthModal } from './components/auth/AuthModal';
+import { DownloadAppView } from './components/views/DownloadAppView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   TabType,
   User,
@@ -42,6 +44,13 @@ export default function App() {
     const path = window.location.pathname.toLowerCase();
     const hash = window.location.hash.toLowerCase();
     return path.startsWith('/admin') || hash.startsWith('#/admin') || hash === '#admin';
+  });
+
+  const [isDownloadRoute, setIsDownloadRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const path = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    return path.startsWith('/download') || hash.startsWith('#/download') || hash === '#download';
   });
 
   const [currentTab, setCurrentTab] = useState<TabType>('home');
@@ -164,6 +173,7 @@ export default function App() {
       const path = window.location.pathname.toLowerCase();
       const hash = window.location.hash.toLowerCase();
       setIsAdminRoute(path.startsWith('/admin') || hash.startsWith('#/admin') || hash === '#admin');
+      setIsDownloadRoute(path.startsWith('/download') || hash.startsWith('#/download') || hash === '#download');
       handleRoutingAndReferral();
     };
 
@@ -195,6 +205,16 @@ export default function App() {
       return;
     }
     setCurrentTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenDownloadApp = useCallback(() => {
+    if (window.history.pushState) {
+      window.history.pushState(null, '', '/download');
+    } else {
+      window.location.hash = '#/download';
+    }
+    setIsDownloadRoute(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -325,6 +345,23 @@ export default function App() {
     );
   }
 
+  // If visiting the official Android App Download route (/download or #/download)
+  if (isDownloadRoute) {
+    return (
+      <DownloadAppView
+        onBack={() => {
+          if (window.history.pushState) {
+            window.history.pushState(null, '', '/');
+          } else {
+            window.location.hash = '';
+          }
+          setIsDownloadRoute(false);
+          loadAllData();
+        }}
+      />
+    );
+  }
+
   // Handler when a ticket is successfully purchased
   const handlePurchaseSuccess = (updatedUser: User, purchaseMsg: string) => {
     setUser(updatedUser);
@@ -338,6 +375,7 @@ export default function App() {
     <div className="min-h-screen bg-[#050609] text-[#F7F3EA] flex justify-center selection:bg-[#D8B268] selection:text-[#090A0E]">
       {/* Mobile-first VIP container */}
       <div className="w-full max-w-md min-h-screen flex flex-col relative bg-[#080a0f] border-x border-white/[0.06] shadow-[0_0_80px_rgba(0,0,0,0.9)]">
+        <OfflineIndicator />
         {/* Top Header - ONLY displayed on Homepage */}
         {currentTab === 'home' && (
           <Header
@@ -373,6 +411,7 @@ export default function App() {
               onSelectTicket={(ticket) => setSelectedTicket(ticket)}
               onPlayTrack={(ticket) => setCurrentTrack(ticket)}
               onNavigateTab={handleNavigateTab}
+              onOpenDownloadApp={handleOpenDownloadApp}
             />
           )}
 
@@ -414,6 +453,7 @@ export default function App() {
               notices={notices}
               onRefresh={loadAllData}
               onNavigateTab={handleNavigateTab}
+              onOpenDownloadApp={handleOpenDownloadApp}
               onOpenAuthModal={(mode?: 'login' | 'register') => {
                 setAuthModalMode(mode || 'register');
                 setShowAuthModal(true);

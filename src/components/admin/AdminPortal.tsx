@@ -37,7 +37,8 @@ import {
   Coins,
   Sliders,
   TrendingUp,
-  Award
+  Award,
+  Smartphone
 } from 'lucide-react';
 import { api, AdminOverviewResponse } from '../../services/api';
 import {
@@ -53,6 +54,7 @@ import {
 import { MemberManagementView } from './MemberManagementView';
 import { WithdrawalApprovalQueue } from './WithdrawalApprovalQueue';
 import { RechargeApprovalQueue } from './RechargeApprovalQueue';
+import { ApkReleaseManager } from './ApkReleaseManager';
 
 interface AdminPortalProps {
   onBackToWebsite: () => void;
@@ -72,7 +74,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Admin Dashboard state
-  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'etb_finance' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups'>('members');
+  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'etb_finance' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups' | 'apk'>('members');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -818,7 +820,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             { id: 'notices', label: '24h Announcements' },
             { id: 'telegram', label: 'Telegram CS Settings' },
             { id: 'metrics', label: 'VIP Engine Metrics' },
-            { id: 'backups', label: 'Data Protection & Backups', count: backups.length || undefined, highlight: false }
+            { id: 'backups', label: 'Data Protection & Backups', count: backups.length || undefined, highlight: false },
+            { id: 'apk', label: 'Android APK', isEtbTab: true }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -858,6 +861,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
               {tab.id === 'etb_finance' && <Coins size={13} />}
               {tab.id === 'activity' && <Activity size={13} className={sseConnected ? 'text-emerald-400 animate-pulse' : ''} />}
               {tab.id === 'backups' && <Database size={13} />}
+              {tab.id === 'apk' && <Smartphone size={13} />}
               <span>{tab.label}</span>
               {tab.count !== undefined && (
                 <span
@@ -1978,6 +1982,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             </div>
           </div>
         )}
+
+        {/* TAB: ANDROID APK DISTRIBUTION & UPLOADER */}
+        {activeTab === 'apk' && <ApkReleaseManager />}
       </main>
     </div>
   );

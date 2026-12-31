@@ -9,7 +9,8 @@ import {
   Crown,
   Globe,
   TrendingUp,
-  Gift
+  Gift,
+  Download
 } from 'lucide-react';
 import { User, VIPTier, PlatformNotice } from '../../types';
 import { api, TeamResponse, FinanceResponse, IncomeResponse } from '../../services/api';
@@ -36,6 +37,7 @@ interface MineViewProps {
   notices: PlatformNotice[];
   onRefresh: () => void;
   onNavigateTab: (tab: any) => void;
+  onOpenDownloadApp?: () => void;
   onOpenAuthModal?: (mode?: 'login' | 'register') => void;
   onLogout?: () => void;
 }
@@ -49,6 +51,7 @@ export const MineView: React.FC<MineViewProps> = ({
   notices,
   onRefresh,
   onNavigateTab,
+  onOpenDownloadApp,
   onOpenAuthModal,
   onLogout
 }) => {
@@ -106,7 +109,16 @@ export const MineView: React.FC<MineViewProps> = ({
       label: t('mine.inviteFriends', 'Invite friends'),
       icon: UserPlus,
       onClick: () => setShowInviteModal(true)
-    }
+    },
+    ...(onOpenDownloadApp
+      ? [
+          {
+            label: 'Download Android App',
+            icon: Download,
+            onClick: onOpenDownloadApp
+          }
+        ]
+      : [])
   ];
 
   return (

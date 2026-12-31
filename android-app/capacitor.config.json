@@ -1,0 +1,24 @@
+{
+  "appId": "com.mngmusic.app",
+  "appName": "MNG MUSIC",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://YOUR_NEW_DOMAIN",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#07080b",
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#07080b",
+      "showSpinner": false,
+      "launchAutoHide": true,
+      "launchShowDuration": 1200
+    }
+  }
+}

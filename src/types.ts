@@ -505,3 +505,33 @@ export interface DatabaseIntegrityReport {
   lastBackupTime?: string;
   backupCount: number;
 }
+
+export interface AppReleaseInfo {
+  available: boolean;
+  status: 'ready' | 'awaiting_signed_apk';
+  appName: string;
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  fileName: string | null;
+  fileSizeBytes: number;
+  sha256: string | null;
+  releaseDate: string | null;
+  releaseNotes: string[];
+  minAndroidVersion: string;
+  signed: boolean;
+  downloadCount: number;
+  downloadUrl: string | null;
+  absoluteDownloadUrl: string | null;
+  uploadedAt?: string | null;
+  uploadedBy?: string | null;
+  message?: string;
+}
+
+export interface AppUpdateCheckResponse {
+  success: boolean;
+  updateAvailable: boolean;
+  currentVersionCode: number;
+  latestRelease: AppReleaseInfo;
+}
+
