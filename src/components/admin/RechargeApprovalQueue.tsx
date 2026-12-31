@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   XCircle,
@@ -44,6 +45,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   const [selectedForRejection, setSelectedForRejection] = useState<DepositRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('Transaction reference not found in CBE bank records');
   const [rejectNotes, setRejectNotes] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
   const [localFeedback, setLocalFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   const actionLockRef = useRef(false);
   const feedbackTimerRef = useRef<number | null>(null);
@@ -55,7 +57,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
     feedbackTimerRef.current = window.setTimeout(() => {
       setLocalFeedback(null);
       onSetActionMsg(null);
-    }, 5000);
+    }, 6000);
   };
 
   useEffect(() => {
@@ -64,27 +66,74 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
     };
   }, []);
 
+  const isAnyModalOpen = Boolean(selectedForApproval || selectedForRejection);
+
+  // Close with Escape and safely lock background page scroll while modal is open
   useEffect(() => {
+    if (!isAnyModalOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !actionLockRef.current) {
         setSelectedForApproval(null);
         setSelectedForRejection(null);
+        setModalError(null);
       }
     };
-    if (selectedForApproval || selectedForRejection) {
-      window.addEventListener('keydown', onKeyDown);
-      return () => window.removeEventListener('keydown', onKeyDown);
-    }
-  }, [selectedForApproval, selectedForRejection]);
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isAnyModalOpen]);
 
   // Show ETB deposits (including legacy entries without explicit currency tag)
   const etbDeposits = deposits.filter((dep) => (dep.currency || 'ETB').toUpperCase() === 'ETB');
+
+  // Keep open modal synced with live list updates (e.g. SSE / polling)
+  const activeApprovalDeposit = selectedForApproval
+    ? etbDeposits.find((d) => d.id === selectedForApproval.id) || selectedForApproval
+    : null;
+  const activeRejectionDeposit = selectedForRejection
+    ? etbDeposits.find((d) => d.id === selectedForRejection.id) || selectedForRejection
+    : null;
+
+  const closeAllModals = () => {
+    if (actionLockRef.current) return;
+    setSelectedForApproval(null);
+    setSelectedForRejection(null);
+    setModalError(null);
+  };
+
+  const openApprovalModal = (dep: DepositRequest) => {
+    if (actionLockRef.current) return;
+    setModalError(null);
+    setApprovalNotes('');
+    setSelectedForRejection(null);
+    setSelectedForApproval(dep);
+  };
+
+  const openRejectionModal = (dep: DepositRequest) => {
+    if (actionLockRef.current) return;
+    setModalError(null);
+    setRejectNotes('');
+    setSelectedForApproval(null);
+    setSelectedForRejection(dep);
+  };
 
   const formatEtb = (amt: number) =>
     `${Number(amt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`;
 
   const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
     setCopiedKey(key);
     setTimeout(() => {
       setCopiedKey(null);
@@ -92,20 +141,19 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   };
 
   const handleConfirmApproval = async () => {
-    if (!selectedForApproval || actionLockRef.current) return;
-    if (selectedForApproval.status !== 'Pending') {
-      showFeedback({
-        text: `Recharge request #${selectedForApproval.id} is already ${selectedForApproval.status}.`,
-        isError: true
-      });
-      setSelectedForApproval(null);
+    if (!activeApprovalDeposit || actionLockRef.current) return;
+    if (activeApprovalDeposit.status !== 'Pending') {
+      const msg = `Recharge request #${activeApprovalDeposit.id} is already ${activeApprovalDeposit.status}. Duplicate credit blocked.`;
+      setModalError(msg);
+      showFeedback({ text: msg, isError: true });
       onRefresh();
       return;
     }
 
     actionLockRef.current = true;
     setProcessingAction(true);
-    const target = selectedForApproval;
+    setModalError(null);
+    const target = activeApprovalDeposit;
     try {
       await api.processDeposit(target.id, 'Approve', undefined, approvalNotes);
       const formattedAmt = formatEtb(target.amount);
@@ -114,12 +162,15 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
       });
       setSelectedForApproval(null);
       setApprovalNotes('');
+      setModalError(null);
       onRefresh();
     } catch (err: any) {
       const message = err?.message || 'Failed to approve deposit request';
+      setModalError(message);
       showFeedback({ text: message, isError: true });
       if (/duplicate|already been|already credited|not found/i.test(message)) {
         setSelectedForApproval(null);
+        setModalError(null);
       }
       onRefresh();
     } finally {
@@ -129,10 +180,19 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   };
 
   const handleConfirmRejection = async () => {
-    if (!selectedForRejection || actionLockRef.current) return;
+    if (!activeRejectionDeposit || actionLockRef.current) return;
+    if (activeRejectionDeposit.status !== 'Pending') {
+      const msg = `Recharge request #${activeRejectionDeposit.id} is already ${activeRejectionDeposit.status}.`;
+      setModalError(msg);
+      showFeedback({ text: msg, isError: true });
+      onRefresh();
+      return;
+    }
+
     actionLockRef.current = true;
     setProcessingAction(true);
-    const target = selectedForRejection;
+    setModalError(null);
+    const target = activeRejectionDeposit;
     try {
       await api.processDeposit(target.id, 'Reject', rejectReason, rejectNotes);
       showFeedback({
@@ -141,9 +201,16 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
       setSelectedForRejection(null);
       setRejectReason('Transaction reference not found in CBE bank records');
       setRejectNotes('');
+      setModalError(null);
       onRefresh();
     } catch (err: any) {
-      showFeedback({ text: err?.message || 'Failed to reject deposit request', isError: true });
+      const message = err?.message || 'Failed to reject deposit request';
+      setModalError(message);
+      showFeedback({ text: message, isError: true });
+      if (/duplicate|already been|not found/i.test(message)) {
+        setSelectedForRejection(null);
+        setModalError(null);
+      }
       onRefresh();
     } finally {
       actionLockRef.current = false;
@@ -179,6 +246,33 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
 
   return (
     <div className="space-y-4">
+      {localFeedback &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fixed top-3 left-1/2 -translate-x-1/2 z-[10000] w-[calc(100%-1.5rem)] max-w-lg p-3.5 rounded-2xl border shadow-2xl text-xs font-bold flex items-center justify-between gap-3 ${
+              localFeedback.isError
+                ? 'bg-red-950 border-red-500 text-red-100'
+                : 'bg-emerald-950 border-emerald-500 text-emerald-100'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {localFeedback.isError ? <XCircle size={16} className="shrink-0" /> : <CheckCircle2 size={16} className="shrink-0" />}
+              <span className="break-words">{localFeedback.text}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setLocalFeedback(null)}
+              className="text-current opacity-80 hover:opacity-100 p-1.5 min-w-[32px] min-h-[32px] flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Dismiss message"
+            >
+              <X size={15} />
+            </button>
+          </div>,
+          document.body
+        )}
       {localFeedback && (
         <div
           role="status"
@@ -188,14 +282,14 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
               : 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
           }`}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex items-center gap-2 min-w-0">
             {localFeedback.isError ? <XCircle size={15} className="shrink-0" /> : <CheckCircle2 size={15} className="shrink-0" />}
-            <span>{localFeedback.text}</span>
+            <span className="break-words">{localFeedback.text}</span>
           </span>
           <button
             type="button"
             onClick={() => setLocalFeedback(null)}
-            className="text-current opacity-75 hover:opacity-100 p-1"
+            className="text-current opacity-75 hover:opacity-100 p-1 shrink-0 cursor-pointer"
             aria-label="Dismiss message"
           >
             <X size={14} />
@@ -545,22 +639,25 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                     <button
                       type="button"
                       disabled={processingAction}
-                      onClick={() => {
-                        setApprovalNotes('');
-                        setSelectedForApproval(dep);
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openApprovalModal(dep);
                       }}
-                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-slate-950 font-extrabold text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                      className="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-slate-950 font-extrabold text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 cursor-pointer touch-manipulation"
                     >
-                      <CheckCircle2 size={14} />
+                      <CheckCircle2 size={15} />
                       <span>Approve</span>
                     </button>
                     <button
                       type="button"
                       disabled={processingAction}
-                      onClick={() => setSelectedForRejection(dep)}
-                      className="py-2.5 px-4 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-500/30 text-red-300 hover:text-white font-bold text-xs transition-colors flex items-center gap-1 disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openRejectionModal(dep);
+                      }}
+                      className="min-h-[44px] py-2.5 px-4 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-500/30 text-red-300 hover:text-white font-bold text-xs transition-colors flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer touch-manipulation"
                     >
-                      <XCircle size={14} />
+                      <XCircle size={15} />
                       <span>Reject</span>
                     </button>
                   </div>
@@ -571,245 +668,333 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
         </div>
       )}
 
-      {/* APPROVAL CONFIRMATION MODAL (mobile-safe scrollable body + pinned action bar) */}
-      {selectedForApproval && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="approve-deposit-title"
-          onClick={() => {
-            if (!processingAction) setSelectedForApproval(null);
-          }}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
+      {/* APPROVAL CONFIRMATION MODAL (Portaled to body, z-[9999], fully scrollable on mobile & desktop) */}
+      {activeApprovalDeposit &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#0c0f16] border-t sm:border border-[#d8b268]/35 rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approve-deposit-title"
+            onClick={closeAllModals}
+            className="fixed inset-0 z-[9999] bg-black/85 mng-scroll-y flex items-center justify-center p-2.5 sm:p-4"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
-              <div className="flex items-center gap-2 text-white font-extrabold text-sm">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 border border-emerald-500/40 shrink-0">
-                  <ShieldCheck size={16} />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#0c0f16] border border-[#d8b268]/40 rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col mng-modal-panel my-auto text-neutral-100"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-white/10 shrink-0 rounded-t-2xl sm:rounded-t-3xl bg-[#0c0f16]">
+                <div className="flex items-center gap-2 text-white font-extrabold text-sm min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-300 border border-emerald-500/40 shrink-0">
+                    <ShieldCheck size={16} />
+                  </div>
+                  <span id="approve-deposit-title" className="truncate">Confirm Recharge Approval</span>
                 </div>
-                <span id="approve-deposit-title">Confirm Recharge Approval</span>
+                <button
+                  type="button"
+                  disabled={processingAction}
+                  onClick={closeAllModals}
+                  aria-label="Close confirmation dialog"
+                  className="w-9 h-9 rounded-full bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white flex items-center justify-center transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={processingAction}
-                onClick={() => setSelectedForApproval(null)}
-                aria-label="Close confirmation dialog"
-                className="w-8 h-8 rounded-full bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-white flex items-center justify-center transition-colors disabled:opacity-50"
-              >
-                <X size={15} />
-              </button>
-            </div>
 
-            {/* Scrollable Body */}
-            <div className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-2.5 text-xs font-mono">
-                <div className="flex justify-between items-center gap-2 pb-2 border-b border-white/5">
-                  <span className="text-neutral-400 font-sans">Member Account:</span>
-                  <strong className="text-white font-bold text-right truncate">{selectedForApproval.username} ({selectedForApproval.userId})</strong>
-                </div>
-
-                <div className="flex justify-between items-center gap-2 pb-2 border-b border-white/5">
-                  <span className="text-neutral-400 font-sans">Channel:</span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 text-right">
-                    ETB — {selectedForApproval.bankName || 'Commercial Bank of Ethiopia (CBE)'}
-                  </span>
-                </div>
-
-                {selectedForApproval.depositDate && (
-                  <div className="flex justify-between items-center pb-2 border-b border-white/5">
-                    <span className="text-neutral-400 font-sans">Deposit Date:</span>
-                    <span className="text-[#f0d395] font-bold">{selectedForApproval.depositDate}</span>
+              {/* Scrollable Body */}
+              <div className="p-4 sm:p-5 space-y-3.5 flex-1 min-h-0 mng-scroll-y">
+                {activeApprovalDeposit.status !== 'Pending' && (
+                  <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/50 text-xs text-amber-200 font-semibold flex items-start gap-2">
+                    <Info size={15} className="shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      This recharge request is already <strong>{activeApprovalDeposit.status}</strong>. Duplicate approval is blocked.
+                    </span>
                   </div>
                 )}
 
-                <div className="space-y-1 pb-2 border-b border-white/5">
-                  <span className="text-neutral-400 font-sans block">Submitted CBE Reference Number:</span>
-                  <div className="p-2 rounded-lg bg-black border border-white/10 text-[11px] text-[#f0d395] break-all select-all font-bold">
-                    {selectedForApproval.referenceNumber || selectedForApproval.txHash || selectedForApproval.txUid || 'N/A'}
+                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-2.5 text-xs font-mono">
+                  <div className="flex justify-between items-center gap-2 pb-2 border-b border-white/5">
+                    <span className="text-neutral-400 font-sans">Request ID:</span>
+                    <strong className="text-[#f0d395] font-bold text-right break-all">{activeApprovalDeposit.id}</strong>
                   </div>
-                </div>
 
-                {selectedForApproval.paymentSlipUrl && (
+                  <div className="flex justify-between items-center gap-2 pb-2 border-b border-white/5">
+                    <span className="text-neutral-400 font-sans">Member Account:</span>
+                    <strong className="text-white font-bold text-right break-words">
+                      {activeApprovalDeposit.username} ({activeApprovalDeposit.userId})
+                    </strong>
+                  </div>
+
+                  <div className="flex justify-between items-center gap-2 pb-2 border-b border-white/5">
+                    <span className="text-neutral-400 font-sans shrink-0">Channel:</span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30 text-right">
+                      ETB — {activeApprovalDeposit.bankName || 'Commercial Bank of Ethiopia (CBE)'}
+                    </span>
+                  </div>
+
+                  {activeApprovalDeposit.depositDate && (
+                    <div className="flex justify-between items-center pb-2 border-b border-white/5">
+                      <span className="text-neutral-400 font-sans">Deposit Date:</span>
+                      <span className="text-[#f0d395] font-bold">{activeApprovalDeposit.depositDate}</span>
+                    </div>
+                  )}
+
                   <div className="space-y-1 pb-2 border-b border-white/5">
-                    <span className="text-neutral-400 font-sans block">Uploaded Receipt Slip:</span>
-                    <a
-                      href={selectedForApproval.paymentSlipUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block rounded-lg overflow-hidden border border-white/10 max-h-40 bg-black flex items-center justify-center p-1"
-                    >
-                      <img
-                        src={selectedForApproval.paymentSlipUrl}
-                        alt="CBE Payment Slip"
-                        className="max-h-36 object-contain"
-                      />
-                    </a>
+                    <span className="text-neutral-400 font-sans block">Submitted CBE Reference Number:</span>
+                    <div className="p-2 rounded-lg bg-black border border-white/10 text-[11px] text-[#f0d395] break-all select-all font-bold">
+                      {activeApprovalDeposit.referenceNumber || activeApprovalDeposit.txHash || activeApprovalDeposit.txUid || 'N/A'}
+                    </div>
+                  </div>
+
+                  {activeApprovalDeposit.paymentSlipUrl && (
+                    <div className="space-y-1 pb-2 border-b border-white/5">
+                      <span className="text-neutral-400 font-sans block">Uploaded Receipt Slip:</span>
+                      <a
+                        href={activeApprovalDeposit.paymentSlipUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg overflow-hidden border border-white/10 max-h-40 bg-black flex items-center justify-center p-1"
+                      >
+                        <img
+                          src={activeApprovalDeposit.paymentSlipUrl}
+                          alt="CBE Payment Slip"
+                          className="max-h-36 object-contain"
+                        />
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between items-center pt-1 gap-2">
+                    <span className="font-bold text-neutral-300 font-sans">AMOUNT TO CREDIT:</span>
+                    <span className="font-mono font-black text-lg text-emerald-400">
+                      +{formatEtb(activeApprovalDeposit.amount)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-neutral-300 flex items-start gap-2">
+                  <Info size={15} className="text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    Approving will credit <strong className="text-white">+{formatEtb(activeApprovalDeposit.amount)}</strong> into {activeApprovalDeposit.username}&apos;s ETB wallet balance <strong className="text-emerald-300">exactly once</strong> and set the status to <strong className="text-white">Approved</strong>.
+                  </span>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-neutral-400 mb-1 block">Admin Note (Optional)</label>
+                  <input
+                    type="text"
+                    value={approvalNotes}
+                    onChange={(e) => setApprovalNotes(e.target.value)}
+                    placeholder="e.g. Verified CBE transfer slip and reference ID"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+              </div>
+
+              {/* Pinned Mobile/Desktop Action Bar */}
+              <div className="px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0c0f16] shrink-0 rounded-b-2xl sm:rounded-b-3xl space-y-2.5">
+                {modalError && (
+                  <div role="alert" className="p-2.5 rounded-xl bg-red-950/80 border border-red-500/50 text-[11px] font-semibold text-red-200 flex items-start gap-2">
+                    <XCircle size={14} className="shrink-0 mt-0.5" />
+                    <span className="break-words">{modalError}</span>
                   </div>
                 )}
 
-                <div className="flex justify-between items-center pt-1">
-                  <span className="font-bold text-neutral-300 font-sans">AMOUNT TO CREDIT:</span>
-                  <span className="font-mono font-black text-lg text-emerald-400">
-                    +{formatEtb(selectedForApproval.amount)}
-                  </span>
+                <button
+                  type="button"
+                  onClick={handleConfirmApproval}
+                  disabled={processingAction || activeApprovalDeposit.status !== 'Pending'}
+                  className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-600/25 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer touch-manipulation"
+                >
+                  {processingAction ? (
+                    <>
+                      <RefreshCw size={15} className="animate-spin" />
+                      <span>Approving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={16} />
+                      <span>Confirm Approve</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={closeAllModals}
+                    disabled={processingAction}
+                    className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold text-xs transition-colors disabled:opacity-50 cursor-pointer touch-manipulation"
+                  >
+                    Cancel
+                  </button>
+                  {activeApprovalDeposit.status === 'Pending' && (
+                    <button
+                      type="button"
+                      onClick={() => openRejectionModal(activeApprovalDeposit)}
+                      disabled={processingAction}
+                      className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-red-950/70 hover:bg-red-900/80 border border-red-500/40 text-red-200 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer touch-manipulation"
+                    >
+                      <XCircle size={14} />
+                      <span>Reject Instead</span>
+                    </button>
+                  )}
                 </div>
               </div>
-
-              <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-neutral-300 flex items-start gap-2">
-                <Info size={15} className="text-emerald-400 shrink-0 mt-0.5" />
-                <span>
-                  Approving will credit <strong className="text-white">+{formatEtb(selectedForApproval.amount)}</strong> into {selectedForApproval.username}&apos;s ETB wallet balance <strong className="text-emerald-300">exactly once</strong> and set the status to <strong className="text-white">Approved</strong>.
-                </span>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-neutral-400 mb-1 block">Admin Note (Optional)</label>
-                <input
-                  type="text"
-                  value={approvalNotes}
-                  onChange={(e) => setApprovalNotes(e.target.value)}
-                  placeholder="e.g. Verified CBE transfer slip and reference ID"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-emerald-400"
-                />
-              </div>
             </div>
+          </div>,
+          document.body
+        )}
 
-            {/* Pinned Mobile/Desktop Action Bar */}
-            <div className="flex items-center gap-3 px-5 py-4 border-t border-white/10 bg-[#0c0f16] shrink-0">
-              <button
-                type="button"
-                onClick={() => setSelectedForApproval(null)}
-                disabled={processingAction}
-                className="flex-1 py-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold text-xs transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmApproval}
-                disabled={processingAction}
-                className="flex-1 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-slate-950 font-extrabold text-xs shadow-lg shadow-emerald-600/25 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
-              >
-                {processingAction ? (
-                  <>
-                    <RefreshCw size={14} className="animate-spin" />
-                    <span>Approving...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 size={14} />
-                    <span>Confirm Approve</span>
-                  </>
+      {/* REJECTION MODAL (Portaled to body, z-[9999], fully scrollable on mobile & desktop) */}
+      {activeRejectionDeposit &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reject-deposit-title"
+            onClick={closeAllModals}
+            className="fixed inset-0 z-[9999] bg-black/85 mng-scroll-y flex items-center justify-center p-2.5 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-[#0c0f16] border border-red-500/40 rounded-2xl sm:rounded-3xl shadow-2xl flex flex-col mng-modal-panel my-auto text-neutral-100"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-white/10 shrink-0 rounded-t-2xl sm:rounded-t-3xl bg-[#0c0f16]">
+                <div className="flex items-center gap-2 text-white font-extrabold text-sm min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400 border border-red-500/40 shrink-0">
+                    <XCircle size={16} />
+                  </div>
+                  <span id="reject-deposit-title" className="truncate">Reject ETB Deposit Request</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={processingAction}
+                  onClick={closeAllModals}
+                  aria-label="Close rejection dialog"
+                  className="w-9 h-9 rounded-full bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white flex items-center justify-center transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="p-4 sm:p-5 space-y-3.5 flex-1 min-h-0 mng-scroll-y">
+                {activeRejectionDeposit.status !== 'Pending' && (
+                  <div className="p-3 rounded-xl bg-amber-950/70 border border-amber-500/50 text-xs text-amber-200 font-semibold flex items-start gap-2">
+                    <Info size={15} className="shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      This recharge request is already <strong>{activeRejectionDeposit.status}</strong>.
+                    </span>
+                  </div>
                 )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* REJECTION MODAL */}
-      {selectedForRejection && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#0c0f16] border border-red-500/30 rounded-3xl p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2 text-white font-extrabold text-sm">
-                <div className="w-7 h-7 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400 border border-red-500/40">
-                  <XCircle size={16} />
+                <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Request ID:</span>
+                    <span className="font-mono text-white font-bold break-all">{activeRejectionDeposit.id}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Member:</span>
+                    <span className="text-white font-bold">{activeRejectionDeposit.username}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Amount:</span>
+                    <span className="font-mono text-emerald-400 font-bold">{formatEtb(activeRejectionDeposit.amount)}</span>
+                  </div>
+                  <div className="space-y-1 pt-1 border-t border-white/5">
+                    <span className="text-neutral-400">Submitted CBE Reference:</span>
+                    <div className="p-1.5 rounded bg-black font-mono text-[10px] text-neutral-300 break-all">
+                      {activeRejectionDeposit.referenceNumber || activeRejectionDeposit.txHash || activeRejectionDeposit.txUid || 'N/A'}
+                    </div>
+                  </div>
                 </div>
-                <span>Reject ETB Deposit Request</span>
-              </div>
-              <button
-                onClick={() => setSelectedForRejection(null)}
-                className="w-7 h-7 rounded-full bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-white flex items-center justify-center transition-colors"
-              >
-                <X size={14} />
-              </button>
-            </div>
 
-            <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-neutral-400">Request ID:</span>
-                <span className="font-mono text-white font-bold">{selectedForRejection.id}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-neutral-400">Member:</span>
-                <span className="text-white font-bold">{selectedForRejection.username}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-neutral-400">Amount:</span>
-                <span className="font-mono text-emerald-400 font-bold">{formatEtb(selectedForRejection.amount)}</span>
-              </div>
-              <div className="space-y-1 pt-1 border-t border-white/5">
-                <span className="text-neutral-400">Submitted CBE Reference:</span>
-                <div className="p-1.5 rounded bg-black font-mono text-[10px] text-neutral-300 break-all">
-                  {selectedForRejection.referenceNumber || selectedForRejection.txHash || selectedForRejection.txUid || 'N/A'}
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-neutral-300 block">Rejection Reason (Visible to Admin &amp; Member)</label>
+                  <select
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-red-500"
+                  >
+                    <option value="Transaction reference not found in CBE bank records">Transaction reference not found in CBE bank records</option>
+                    <option value="Deposit amount mismatch with bank transfer slip">Deposit amount mismatch with bank transfer slip</option>
+                    <option value="Payment slip receipt unreadable or invalid">Payment slip receipt unreadable or invalid</option>
+                    <option value="Duplicate deposit submission">Duplicate deposit submission</option>
+                    <option value="Payment verification unconfirmed / Invalid reference number">Payment verification unconfirmed / Invalid reference number</option>
+                    <option value="Other administrative discrepancy">Other administrative discrepancy</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-neutral-400 mb-1 block">Custom Notes (Optional)</label>
+                  <textarea
+                    value={rejectNotes}
+                    onChange={(e) => setRejectNotes(e.target.value)}
+                    placeholder="Additional audit details..."
+                    rows={2}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-red-500 resize-none"
+                  />
                 </div>
               </div>
-            </div>
 
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-neutral-300 block">Rejection Reason (Visible to Admin &amp; Member)</label>
-              <select
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-red-500"
-              >
-                <option value="Transaction reference not found in CBE bank records">Transaction reference not found in CBE bank records</option>
-                <option value="Deposit amount mismatch with bank transfer slip">Deposit amount mismatch with bank transfer slip</option>
-                <option value="Payment slip receipt unreadable or invalid">Payment slip receipt unreadable or invalid</option>
-                <option value="Duplicate deposit submission">Duplicate deposit submission</option>
-                <option value="Payment verification unconfirmed / Invalid reference number">Payment verification unconfirmed / Invalid reference number</option>
-                <option value="Other administrative discrepancy">Other administrative discrepancy</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="text-xs font-semibold text-neutral-400 mb-1 block">Custom Notes (Optional)</label>
-              <textarea
-                value={rejectNotes}
-                onChange={(e) => setRejectNotes(e.target.value)}
-                placeholder="Additional audit details..."
-                rows={2}
-                className="w-full px-3.5 py-2 rounded-xl bg-[#121621] border border-white/10 text-xs text-white focus:outline-none focus:border-red-500 resize-none"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSelectedForRejection(null)}
-                disabled={processingAction}
-                className="flex-1 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRejection}
-                disabled={processingAction}
-                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs shadow-lg shadow-red-600/20 transition-all flex items-center justify-center gap-1.5"
-              >
-                {processingAction ? (
-                  <>
-                    <RefreshCw size={13} className="animate-spin" />
-                    <span>Processing...</span>
-                  </>
-                ) : (
-                  <>
-                    <XCircle size={14} />
-                    <span>Reject Request</span>
-                  </>
+              {/* Pinned Mobile/Desktop Action Bar */}
+              <div className="px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0c0f16] shrink-0 rounded-b-2xl sm:rounded-b-3xl space-y-2.5">
+                {modalError && (
+                  <div role="alert" className="p-2.5 rounded-xl bg-red-950/80 border border-red-500/50 text-[11px] font-semibold text-red-200 flex items-start gap-2">
+                    <XCircle size={14} className="shrink-0 mt-0.5" />
+                    <span className="break-words">{modalError}</span>
+                  </div>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={handleConfirmRejection}
+                  disabled={processingAction || activeRejectionDeposit.status !== 'Pending'}
+                  className="w-full min-h-[46px] py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-sm shadow-lg shadow-red-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer touch-manipulation"
+                >
+                  {processingAction ? (
+                    <>
+                      <RefreshCw size={15} className="animate-spin" />
+                      <span>Processing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle size={16} />
+                      <span>Confirm Reject</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={closeAllModals}
+                    disabled={processingAction}
+                    className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold text-xs transition-colors disabled:opacity-50 cursor-pointer touch-manipulation"
+                  >
+                    Cancel
+                  </button>
+                  {activeRejectionDeposit.status === 'Pending' && (
+                    <button
+                      type="button"
+                      onClick={() => openApprovalModal(activeRejectionDeposit)}
+                      disabled={processingAction}
+                      className="flex-1 min-h-[42px] py-2.5 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-500/40 text-emerald-200 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer touch-manipulation"
+                    >
+                      <CheckCircle2 size={14} />
+                      <span>Approve Instead</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

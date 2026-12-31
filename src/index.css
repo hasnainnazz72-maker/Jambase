@@ -41,6 +41,30 @@
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0.75rem);
   }
+  .mng-scroll-y {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  .mng-modal-panel {
+    max-height: calc(100vh - 1.25rem);
+  }
+  @supports (height: 100dvh) {
+    .mng-modal-panel {
+      max-height: calc(100dvh - 1.25rem);
+    }
+  }
+  @media (min-width: 640px) {
+    .mng-modal-panel {
+      max-height: 90vh;
+    }
+    @supports (height: 100dvh) {
+      .mng-modal-panel {
+        max-height: 90dvh;
+      }
+    }
+  }
   .font-display {
     font-family: "Outfit", system-ui, -apple-system, sans-serif;
   }
