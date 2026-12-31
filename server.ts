@@ -3404,6 +3404,10 @@ app.post('/api/admin/members/create', requireAdminAuth, (req, res) => {
 // RECHARGE & WITHDRAWAL MANUAL APPROVAL APIs
 // ==========================================
 
+// Synchronous in-flight locks prevent concurrent duplicate approvals/rejections
+const processingDepositIds = new Set<string>();
+const processingWithdrawalIds = new Set<string>();
+
 // Admin: Process Recharge / Deposit Request (Approve or Reject)
 // Under NO circumstances are deposits auto-approved. Admin manual approval is mandatory.
 app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
@@ -3411,134 +3415,211 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
   const { action, rejectReason, adminNotes, adminOperator } = req.body; // 'Approve' | 'Reject'
   const operatorName = adminOperator || 'SuperAdmin';
 
-  const dep = deposits.find(d => d.id === id);
-  if (!dep) {
-    return res.status(404).json({ error: `Recharge request "${id}" not found in the platform database.` });
-  }
-
-  // Strict Idempotency Check: Prevent duplicate approvals, duplicate balance credits, or double processing
-  if (dep.status !== 'Pending') {
-    return res.status(400).json({
-      error: `Duplicate action rejected: Recharge request #${dep.id} has already been ${dep.status.toLowerCase()} on ${dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'a previous action'}.`
+  if (processingDepositIds.has(id)) {
+    return res.status(409).json({
+      error: `Recharge request #${id} is already being processed. Please wait and refresh.`
     });
   }
 
-  const user = users[dep.userId] || Object.values(users).find(u => u.username === dep.username);
-  if (!user) {
-    return res.status(404).json({ error: `Associated member account for recharge #${dep.id} was not found.` });
-  }
+  processingDepositIds.add(id);
+  try {
+    const dep = deposits.find(d => d.id === id);
+    if (!dep) {
+      return res.status(404).json({ error: `Recharge request "${id}" not found in the platform database.` });
+    }
 
-  if ((dep.currency || 'ETB') !== 'ETB') {
-    return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) deposits are supported on MNG MUSIC.' });
-  }
-
-  if (action === 'Approve') {
-    dep.status = 'Approved';
-    dep.processedAt = new Date().toISOString();
-    dep.approvedBy = operatorName;
-    dep.adminNotes = adminNotes || `Approved by ${operatorName}`;
-
-    const prevBalance = user.etbBalance || 0;
-    user.etbBalance = Number(((user.etbBalance || 0) + dep.amount).toFixed(2));
-    user.etbTotalDeposit = Number(((user.etbTotalDeposit || 0) + dep.amount).toFixed(2));
-    user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
-
-    const workingBalance = user.etbBalance;
-    const formattedAmt = `${dep.amount.toLocaleString()} ETB`;
-
-    // Update matching pending transaction or create a completed transaction record
-    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.txHash && dep.referenceNumber && t.txHash === dep.referenceNumber && t.userId === user.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && t.currency === 'ETB' && t.userId === user.id)));
-    if (tx) {
-      tx.status = 'completed';
-      tx.currency = 'ETB';
-      tx.previousBalance = prevBalance;
-      tx.newBalance = workingBalance;
-      tx.adminAction = 'credit';
-      tx.adminReason = `Recharge Approved by Admin (${operatorName})`;
-      tx.adminOperator = operatorName;
-    } else {
-      transactions.unshift({
-        id: `TXN-DEP-APP-${Date.now()}`,
-        userId: user.id,
-        type: 'deposit',
-        category: 'deposit',
-        amount: dep.amount,
-        currency: 'ETB',
-        network: dep.network,
-        previousBalance: prevBalance,
-        newBalance: workingBalance,
-        status: 'completed',
-        title: `CBE ETB Deposit Approved`,
-        description: `Deposit #${dep.id} of +${formattedAmt} verified and credited to ETB wallet by Admin.`,
-        adminAction: 'credit',
-        adminOperator: operatorName,
-        adminReason: `Manual Approval by ${operatorName}`,
-        createdAt: new Date().toISOString()
+    // Strict Idempotency Check: Prevent duplicate approvals, duplicate balance credits, or double processing
+    if (dep.status !== 'Pending') {
+      return res.status(400).json({
+        error: `Duplicate action rejected: Recharge request #${dep.id} has already been ${dep.status.toLowerCase()} on ${dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'a previous action'}.`
       });
     }
 
-    recalculateUserState(user.id);
-    for (const up of resolveThreeLevelUplines(user.id)) {
-      recalculateUserState(up.uplineId);
-    }
-    persistDb(`Admin Approved Recharge: #${dep.id} (+${formattedAmt}) for ${user.username}`);
-
-    broadcastAdminActivity({
-      type: 'DEPOSIT_APPROVED',
-      title: 'ETB Deposit Approved',
-      description: `Deposit #${dep.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
-      performedBy: `admin:${operatorName}`,
-      targetType: 'deposit',
-      targetId: dep.id,
-      data: dep
-    });
-
-    return res.json({
-      success: true,
-      message: `Deposit request #${dep.id} for ${formattedAmt} has been APPROVED and credited to ${user.username}'s ETB wallet.`,
-      deposit: dep,
-      user
-    });
-
-  } else if (action === 'Reject') {
-    dep.status = 'Rejected';
-    dep.processedAt = new Date().toISOString();
-    dep.rejectedBy = operatorName;
-    dep.rejectReason = rejectReason || 'Administrative rejection (Payment verification unconfirmed)';
-    dep.adminNotes = adminNotes || `Rejected by ${operatorName}`;
-
-    const formattedAmt = `${dep.amount.toLocaleString()} ETB`;
-
-    const tx = transactions.find(t => (t.id.includes(dep.id) || (t.txHash && dep.referenceNumber && t.txHash === dep.referenceNumber && t.userId === user.id) || (t.type === 'deposit' && t.status === 'pending' && t.amount === dep.amount && t.currency === 'ETB' && t.userId === user.id)));
-    if (tx) {
-      tx.status = 'rejected';
-      tx.adminAction = 'status_change';
-      tx.adminReason = dep.rejectReason;
-      tx.adminOperator = operatorName;
+    const user = users[dep.userId] || Object.values(users).find(u => u.username === dep.username);
+    if (!user) {
+      return res.status(404).json({ error: `Associated member account for recharge #${dep.id} was not found.` });
     }
 
-    recalculateUserState(user.id);
-    persistDb(`Admin Rejected Recharge: #${dep.id} (${formattedAmt}) for ${user.username}`);
+    if ((dep.currency || 'ETB') !== 'ETB') {
+      return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) deposits are supported on MNG MUSIC.' });
+    }
 
-    broadcastAdminActivity({
-      type: 'DEPOSIT_REJECTED',
-      title: 'ETB Deposit Rejected',
-      description: `Deposit #${dep.id} of ${formattedAmt} REJECTED for ${user.username}. Reason: ${dep.rejectReason}`,
-      performedBy: `admin:${operatorName}`,
-      targetType: 'deposit',
-      targetId: dep.id,
-      data: dep
-    });
+    if (action === 'Approve') {
+      // Extra safety guard: ensure no completed credit transaction already exists for this deposit ID
+      const alreadyCreditedTx = transactions.find(
+        t =>
+          t.id === `TXN-DEP-APP-${dep.id}` ||
+          (t.type === 'deposit' &&
+            t.status === 'completed' &&
+            t.userId === user.id &&
+            ((t.description || '').includes(dep.id) || (t.adminReason || '').includes(dep.id)))
+      );
+      if (alreadyCreditedTx) {
+        dep.status = 'Approved';
+        dep.processedAt = dep.processedAt || new Date().toISOString();
+        persistDb(`Synced already-credited Recharge status: #${dep.id}`);
+        return res.status(409).json({
+          error: `Duplicate credit prevented: Recharge request #${dep.id} was already credited in transaction ${alreadyCreditedTx.id}. Status synced to Approved.`
+        });
+      }
 
-    return res.json({
-      success: true,
-      message: `Deposit request #${dep.id} for ${formattedAmt} has been REJECTED.`,
-      deposit: dep,
-      user
-    });
+      dep.status = 'Approved';
+      dep.processedAt = new Date().toISOString();
+      dep.approvedBy = operatorName;
+      dep.adminNotes = adminNotes || `Approved by ${operatorName}`;
 
-  } else {
-    return res.status(400).json({ error: 'Invalid action. Must be "Approve" or "Reject".' });
+      const prevBalance = user.etbBalance || 0;
+      user.etbBalance = Number(((user.etbBalance || 0) + dep.amount).toFixed(2));
+      user.etbTotalDeposit = Number(((user.etbTotalDeposit || 0) + dep.amount).toFixed(2));
+      user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
+
+      const workingBalance = user.etbBalance;
+      const formattedAmt = `${dep.amount.toLocaleString()} ETB`;
+
+      // Match pending transaction precisely by ID/description/reference first before amount fallback
+      const tx =
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            (t.id.includes(dep.id) || (t.description || '').includes(dep.id))
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            dep.referenceNumber &&
+            t.txHash === dep.referenceNumber
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            t.currency === 'ETB' &&
+            t.amount === dep.amount
+        );
+
+      if (tx) {
+        tx.status = 'completed';
+        tx.currency = 'ETB';
+        tx.previousBalance = prevBalance;
+        tx.newBalance = workingBalance;
+        tx.adminAction = 'credit';
+        tx.adminReason = `Recharge #${dep.id} Approved by Admin (${operatorName})`;
+        tx.adminOperator = operatorName;
+      } else {
+        transactions.unshift({
+          id: `TXN-DEP-APP-${dep.id}`,
+          userId: user.id,
+          type: 'deposit',
+          category: 'deposit',
+          amount: dep.amount,
+          currency: 'ETB',
+          network: dep.network,
+          previousBalance: prevBalance,
+          newBalance: workingBalance,
+          status: 'completed',
+          title: `CBE ETB Deposit Approved`,
+          description: `Deposit #${dep.id} of +${formattedAmt} verified and credited to ETB wallet by Admin.`,
+          adminAction: 'credit',
+          adminOperator: operatorName,
+          adminReason: `Manual Approval of #${dep.id} by ${operatorName}`,
+          createdAt: new Date().toISOString()
+        });
+      }
+
+      recalculateUserState(user.id);
+      for (const up of resolveThreeLevelUplines(user.id)) {
+        recalculateUserState(up.uplineId);
+      }
+      persistDb(`Admin Approved Recharge: #${dep.id} (+${formattedAmt}) for ${user.username}`);
+
+      broadcastAdminActivity({
+        type: 'DEPOSIT_APPROVED',
+        title: 'ETB Deposit Approved',
+        description: `Deposit #${dep.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
+        performedBy: `admin:${operatorName}`,
+        targetType: 'deposit',
+        targetId: dep.id,
+        data: dep
+      });
+
+      return res.json({
+        success: true,
+        message: `Deposit request #${dep.id} for ${formattedAmt} has been APPROVED and credited to ${user.username}'s ETB wallet.`,
+        deposit: dep,
+        user
+      });
+
+    } else if (action === 'Reject') {
+      dep.status = 'Rejected';
+      dep.processedAt = new Date().toISOString();
+      dep.rejectedBy = operatorName;
+      dep.rejectReason = rejectReason || 'Administrative rejection (Payment verification unconfirmed)';
+      dep.adminNotes = adminNotes || `Rejected by ${operatorName}`;
+
+      const formattedAmt = `${dep.amount.toLocaleString()} ETB`;
+
+      const tx =
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            (t.id.includes(dep.id) || (t.description || '').includes(dep.id))
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            dep.referenceNumber &&
+            t.txHash === dep.referenceNumber
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'deposit' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            t.currency === 'ETB' &&
+            t.amount === dep.amount
+        );
+
+      if (tx) {
+        tx.status = 'rejected';
+        tx.adminAction = 'status_change';
+        tx.adminReason = dep.rejectReason;
+        tx.adminOperator = operatorName;
+      }
+
+      recalculateUserState(user.id);
+      persistDb(`Admin Rejected Recharge: #${dep.id} (${formattedAmt}) for ${user.username}`);
+
+      broadcastAdminActivity({
+        type: 'DEPOSIT_REJECTED',
+        title: 'ETB Deposit Rejected',
+        description: `Deposit #${dep.id} of ${formattedAmt} REJECTED for ${user.username}. Reason: ${dep.rejectReason}`,
+        performedBy: `admin:${operatorName}`,
+        targetType: 'deposit',
+        targetId: dep.id,
+        data: dep
+      });
+
+      return res.json({
+        success: true,
+        message: `Deposit request #${dep.id} for ${formattedAmt} has been REJECTED.`,
+        deposit: dep,
+        user
+      });
+
+    } else {
+      return res.status(400).json({ error: 'Invalid action. Must be "Approve" or "Reject".' });
+    }
+  } finally {
+    processingDepositIds.delete(id);
   }
 });
 
@@ -3548,129 +3629,194 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
   const { action, rejectReason, adminNotes, adminOperator } = req.body;
   const operatorName = adminOperator || 'SuperAdmin';
 
-  const wd = withdrawals.find(w => w.id === id);
-  if (!wd) {
-    return res.status(404).json({ error: `Withdrawal request "${id}" not found in the platform database.` });
-  }
-
-  if (wd.status === 'Completed' || wd.status === 'Rejected' || (action === 'Approve' && wd.status === 'Approved')) {
-    return res.status(400).json({
-      error: `Duplicate action rejected: Withdrawal request #${wd.id} has already been ${wd.status.toLowerCase()} on ${wd.processedAt ? new Date(wd.processedAt).toLocaleString() : 'a previous action'}.`
+  if (processingWithdrawalIds.has(id)) {
+    return res.status(409).json({
+      error: `Withdrawal request #${id} is already being processed. Please wait and refresh.`
     });
   }
 
-  const user = users[wd.userId] || Object.values(users).find(u => u.username === wd.username);
-  if (!user) {
-    return res.status(404).json({ error: `Associated member account for withdrawal #${wd.id} was not found.` });
-  }
-
-  if ((wd.currency || 'ETB') !== 'ETB') {
-    return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) withdrawals are supported on MNG MUSIC.' });
-  }
-
-  const formattedAmt = `${wd.amount.toLocaleString()} ETB`;
-
-  if (action === 'Approve' || action === 'Complete') {
-    wd.status = 'Approved';
-    wd.processedAt = new Date().toISOString();
-    wd.approvedBy = operatorName;
-    wd.adminNotes = adminNotes || `Approved by ${operatorName}`;
-
-    user.etbFrozenBalance = Number(Math.max(0, (user.etbFrozenBalance || 0) - wd.amount).toFixed(2));
-    user.etbTotalWithdrawal = Number(((user.etbTotalWithdrawal || 0) + wd.amount).toFixed(2));
-
-    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && t.currency === 'ETB' && t.userId === user.id));
-    if (tx) {
-      tx.status = 'completed';
-      tx.currency = 'ETB';
-      tx.adminAction = 'debit';
-      tx.adminOperator = operatorName;
-      tx.adminReason = `Withdrawal Approved and Payout Dispatched by ${operatorName}`;
+  processingWithdrawalIds.add(id);
+  try {
+    const wd = withdrawals.find(w => w.id === id);
+    if (!wd) {
+      return res.status(404).json({ error: `Withdrawal request "${id}" not found in the platform database.` });
     }
 
-    recalculateUserState(user.id);
-    persistDb(`Admin Approved Withdrawal: #${wd.id} (${formattedAmt}) for ${user.username}`);
-
-    broadcastAdminActivity({
-      type: 'WITHDRAWAL_APPROVED',
-      title: 'ETB Withdrawal Approved',
-      description: `Withdrawal #${wd.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
-      performedBy: `admin:${operatorName}`,
-      targetType: 'withdrawal',
-      targetId: wd.id,
-      data: wd
-    });
-
-    return res.json({
-      success: true,
-      message: `Withdrawal request #${wd.id} for ${formattedAmt} has been APPROVED and finalized.`,
-      withdrawal: wd,
-      user
-    });
-
-  } else if (action === 'Reject') {
-    wd.status = 'Rejected';
-    wd.processedAt = new Date().toISOString();
-    wd.rejectedBy = operatorName;
-    wd.rejectReason = rejectReason || 'Administrative rejection (Invalid bank details or security hold)';
-    wd.adminNotes = adminNotes || `Rejected by ${operatorName}`;
-
-    const prevBalance = user.etbBalance || 0;
-    user.etbFrozenBalance = Number(Math.max(0, (user.etbFrozenBalance || 0) - wd.amount).toFixed(2));
-    user.etbBalance = Number(((user.etbBalance || 0) + wd.amount).toFixed(2));
-
-    const workingBalance = user.etbBalance;
-
-    const tx = transactions.find(t => t.id.includes(wd.id) || (t.type === 'withdrawal' && t.status === 'pending' && t.currency === 'ETB' && t.userId === user.id));
-    if (tx) {
-      tx.status = 'rejected';
-      tx.adminAction = 'status_change';
-      tx.adminReason = wd.rejectReason;
-      tx.adminOperator = operatorName;
+    // Strict Idempotency Check: Only Pending withdrawals may be approved or rejected
+    if (wd.status !== 'Pending') {
+      return res.status(400).json({
+        error: `Duplicate action rejected: Withdrawal request #${wd.id} has already been ${wd.status.toLowerCase()} on ${wd.processedAt ? new Date(wd.processedAt).toLocaleString() : 'a previous action'}.`
+      });
     }
 
-    const refundTxId = generateUniqueId('TXN-WD-REFUND');
-    transactions.unshift({
-      id: refundTxId,
-      userId: user.id,
-      type: 'deposit',
-      category: 'admin_credit',
-      amount: wd.amount,
-      currency: 'ETB',
-      network: wd.network,
-      previousBalance: prevBalance,
-      newBalance: workingBalance,
-      status: 'completed',
-      title: `Withdrawal Refund: #${wd.id} (ETB)`,
-      description: `+${formattedAmt} restored to ETB available balance. Reason: ${wd.rejectReason}`,
-      adminAction: 'credit',
-      adminOperator: operatorName,
-      adminReason: `Withdrawal Rejected & Refunded: ${wd.rejectReason}`,
-      createdAt: new Date().toISOString()
-    });
+    const user = users[wd.userId] || Object.values(users).find(u => u.username === wd.username);
+    if (!user) {
+      return res.status(404).json({ error: `Associated member account for withdrawal #${wd.id} was not found.` });
+    }
 
-    recalculateUserState(user.id);
-    persistDb(`Admin Rejected Withdrawal & Refunded Funds: #${wd.id} (${formattedAmt}) for ${user.username}`);
+    if ((wd.currency || 'ETB') !== 'ETB') {
+      return res.status(400).json({ error: 'Only Ethiopian Birr (ETB) withdrawals are supported on MNG MUSIC.' });
+    }
 
-    broadcastAdminActivity({
-      type: 'WITHDRAWAL_REJECTED',
-      title: 'ETB Withdrawal Rejected',
-      description: `Withdrawal #${wd.id} of ${formattedAmt} REJECTED for ${user.username}. Balance safely refunded. Reason: ${wd.rejectReason}`,
-      performedBy: `admin:${operatorName}`,
-      targetType: 'withdrawal',
-      targetId: wd.id,
-      data: wd
-    });
+    const formattedAmt = `${wd.amount.toLocaleString()} ETB`;
 
-    return res.json({
-      success: true,
-      message: `Withdrawal request #${wd.id} for ${formattedAmt} has been REJECTED. Reserved funds have been restored to ${user.username}'s ETB available balance.`,
-      withdrawal: wd,
-      user
-    });
+    if (action === 'Approve' || action === 'Complete') {
+      // Withdrawal amount was already moved from etbBalance -> etbFrozenBalance upon submission.
+      // Approving finalizes that deduction exactly once by releasing the frozen reservation.
+      wd.status = 'Approved';
+      wd.processedAt = new Date().toISOString();
+      wd.approvedBy = operatorName;
+      wd.adminNotes = adminNotes || `Approved by ${operatorName}`;
 
-  } else {
-    return res.status(400).json({ error: 'Invalid action. Must be "Approve" or "Reject".' });
+      user.etbFrozenBalance = Number(Math.max(0, (user.etbFrozenBalance || 0) - wd.amount).toFixed(2));
+      user.etbTotalWithdrawal = Number(((user.etbTotalWithdrawal || 0) + wd.amount).toFixed(2));
+
+      const tx =
+        transactions.find(
+          t =>
+            t.type === 'withdrawal' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            (t.id.includes(wd.id) || (t.description || '').includes(wd.id) || (t.title || '').includes(wd.id))
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'withdrawal' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            t.currency === 'ETB' &&
+            t.amount === wd.amount
+        );
+
+      if (tx) {
+        tx.status = 'completed';
+        tx.currency = 'ETB';
+        tx.adminAction = 'debit';
+        tx.adminOperator = operatorName;
+        tx.adminReason = `Withdrawal #${wd.id} Approved and Payout Dispatched by ${operatorName}`;
+      } else {
+        transactions.unshift({
+          id: `TXN-WD-APP-${wd.id}`,
+          userId: user.id,
+          type: 'withdrawal',
+          category: 'withdrawal',
+          amount: wd.amount,
+          currency: 'ETB',
+          network: wd.network,
+          previousBalance: user.etbBalance || 0,
+          newBalance: user.etbBalance || 0,
+          status: 'completed',
+          title: `ETB Withdrawal Approved`,
+          description: `Withdrawal #${wd.id} of ${formattedAmt} approved and finalized by Admin.`,
+          adminAction: 'debit',
+          adminOperator: operatorName,
+          adminReason: `Manual Approval of #${wd.id} by ${operatorName}`,
+          createdAt: new Date().toISOString()
+        });
+      }
+
+      recalculateUserState(user.id);
+      persistDb(`Admin Approved Withdrawal: #${wd.id} (${formattedAmt}) for ${user.username}`);
+
+      broadcastAdminActivity({
+        type: 'WITHDRAWAL_APPROVED',
+        title: 'ETB Withdrawal Approved',
+        description: `Withdrawal #${wd.id} of ${formattedAmt} APPROVED for ${user.username} by ${operatorName}`,
+        performedBy: `admin:${operatorName}`,
+        targetType: 'withdrawal',
+        targetId: wd.id,
+        data: wd
+      });
+
+      return res.json({
+        success: true,
+        message: `Withdrawal request #${wd.id} for ${formattedAmt} has been APPROVED and finalized.`,
+        withdrawal: wd,
+        user
+      });
+
+    } else if (action === 'Reject') {
+      wd.status = 'Rejected';
+      wd.processedAt = new Date().toISOString();
+      wd.rejectedBy = operatorName;
+      wd.rejectReason = rejectReason || 'Administrative rejection (Invalid bank details or security hold)';
+      wd.adminNotes = adminNotes || `Rejected by ${operatorName}`;
+
+      const prevBalance = user.etbBalance || 0;
+      user.etbFrozenBalance = Number(Math.max(0, (user.etbFrozenBalance || 0) - wd.amount).toFixed(2));
+      user.etbBalance = Number(((user.etbBalance || 0) + wd.amount).toFixed(2));
+
+      const workingBalance = user.etbBalance;
+
+      const tx =
+        transactions.find(
+          t =>
+            t.type === 'withdrawal' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            (t.id.includes(wd.id) || (t.description || '').includes(wd.id) || (t.title || '').includes(wd.id))
+        ) ||
+        transactions.find(
+          t =>
+            t.type === 'withdrawal' &&
+            t.status === 'pending' &&
+            t.userId === user.id &&
+            t.currency === 'ETB' &&
+            t.amount === wd.amount
+        );
+
+      if (tx) {
+        tx.status = 'rejected';
+        tx.adminAction = 'status_change';
+        tx.adminReason = wd.rejectReason;
+        tx.adminOperator = operatorName;
+      }
+
+      const refundTxId = generateUniqueId('TXN-WD-REFUND');
+      transactions.unshift({
+        id: refundTxId,
+        userId: user.id,
+        type: 'deposit',
+        category: 'admin_credit',
+        amount: wd.amount,
+        currency: 'ETB',
+        network: wd.network,
+        previousBalance: prevBalance,
+        newBalance: workingBalance,
+        status: 'completed',
+        title: `Withdrawal Refund: #${wd.id} (ETB)`,
+        description: `+${formattedAmt} restored to ETB available balance. Reason: ${wd.rejectReason}`,
+        adminAction: 'credit',
+        adminOperator: operatorName,
+        adminReason: `Withdrawal Rejected & Refunded: ${wd.rejectReason}`,
+        createdAt: new Date().toISOString()
+      });
+
+      recalculateUserState(user.id);
+      persistDb(`Admin Rejected Withdrawal & Refunded Funds: #${wd.id} (${formattedAmt}) for ${user.username}`);
+
+      broadcastAdminActivity({
+        type: 'WITHDRAWAL_REJECTED',
+        title: 'ETB Withdrawal Rejected',
+        description: `Withdrawal #${wd.id} of ${formattedAmt} REJECTED for ${user.username}. Balance safely refunded. Reason: ${wd.rejectReason}`,
+        performedBy: `admin:${operatorName}`,
+        targetType: 'withdrawal',
+        targetId: wd.id,
+        data: wd
+      });
+
+      return res.json({
+        success: true,
+        message: `Withdrawal request #${wd.id} for ${formattedAmt} has been REJECTED. Reserved funds have been restored to ${user.username}'s ETB available balance.`,
+        withdrawal: wd,
+        user
+      });
+
+    } else {
+      return res.status(400).json({ error: 'Invalid action. Must be "Approve" or "Reject".' });
+    }
+  } finally {
+    processingWithdrawalIds.delete(id);
   }
 });
 

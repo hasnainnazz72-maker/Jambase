@@ -1,0 +1,16 @@
+{
+  "timestamp": "2026-12-31T12:06:45.283Z",
+  "status": "PASSED",
+  "preDeploymentManifestId": "bkg_pre_deployment_2026-12-31T12-06-24-396Z",
+  "verifiedAt": "2026-12-31T12:06:45.284Z",
+  "memberCountMatch": true,
+  "preDeploymentMemberCount": 0,
+  "currentMemberCount": 0,
+  "preDeploymentTotalUsd": 0,
+  "currentTotalUsd": 0,
+  "preDeploymentTotalEtb": 0,
+  "currentTotalEtb": 0,
+  "discrepancies": [],
+  "restoredFromBackup": false,
+  "message": "Post-deployment automated verification PASSED. Verified 0 member accounts | USD: $0.00 USDT | ETB: 0 ETB."
+}

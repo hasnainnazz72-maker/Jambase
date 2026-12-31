@@ -405,7 +405,7 @@ class DatabaseManager {
 
     // Run periodic auto backup every 5 minutes (300,000 ms) only when data changed
     this.autoBackupInterval = setInterval(() => {
-      if (!this.isDirtySinceBackup) return;
+      if (!this.isDirtySinceBackup || !this.inMemoryDb) return;
       try {
         this.createBackupSnapshot(this.inMemoryDb, 'automatic', 'Scheduled 5-minute automated VIP protection snapshot');
       } catch (err) {
@@ -426,6 +426,11 @@ class DatabaseManager {
     reason: string
   ): BackupSnapshot | null {
     try {
+      if (!db || typeof db !== 'object') {
+        console.warn('[VIP Data Protection] Cannot create backup snapshot: supplied database object is missing.');
+        return null;
+      }
+
       const now = new Date();
       const timestampStr = now.toISOString().replace(/[:.]/g, '-');
       const snapshotId = `bkg_${type}_${timestampStr}`;
@@ -478,10 +483,19 @@ class DatabaseManager {
       // Write snapshot file
       fs.writeFileSync(snapshotPath, content, 'utf-8');
 
-      // Update metadata count
-      if (this.inMemoryDb.metadata) {
-        this.inMemoryDb.metadata.lastBackupAt = now.toISOString();
-        this.inMemoryDb.metadata.totalBackupsGenerated = (this.inMemoryDb.metadata.totalBackupsGenerated || 0) + 1;
+      // Update metadata on the supplied db argument (safe when called before this.inMemoryDb is assigned)
+      try {
+        if (!db.metadata || typeof db.metadata !== 'object') {
+          db.metadata = {
+            systemName: 'MNG MUSIC Platform Database (ETB Only)',
+            totalBackupsGenerated: 0,
+            dbCreatedAt: now.toISOString()
+          };
+        }
+        db.metadata.lastBackupAt = now.toISOString();
+        db.metadata.totalBackupsGenerated = (db.metadata.totalBackupsGenerated || 0) + 1;
+      } catch (metaErr) {
+        console.warn('[VIP Data Protection] Unable to update backup metadata on snapshot object:', metaErr);
       }
 
       // Enforce retention limit (clean up oldest auto backups beyond limit)
