@@ -16,7 +16,7 @@ import {
 import confetti from 'canvas-confetti';
 import { FinanceResponse, api } from '../../services/api';
 import { PlatformCurrencyConfig } from '../../types';
-import { ETB_CBE_BANK_INFO, ETHIOPIAN_BANKS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
+import { ETB_CBE_BANK_INFO, ETB_TELEBIRR_INFO, ETHIOPIAN_BANKS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
 
 interface FinanceViewProps {
   financeData: FinanceResponse | null;
@@ -35,6 +35,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const cfg: PlatformCurrencyConfig = financeData?.currencyConfig || propCurrencyConfig || DEFAULT_CURRENCY_CONFIG;
   const cbeInfo = financeData?.cbeBankInfo || ETB_CBE_BANK_INFO;
+  const telebirrInfo = financeData?.telebirrInfo || ETB_TELEBIRR_INFO;
   const bankList = financeData?.ethiopianBanks?.length ? financeData.ethiopianBanks : ETHIOPIAN_BANKS;
 
   const minEtbDeposit = cfg.etbMinDeposit || cbeInfo.minDeposit || 2000;
@@ -42,6 +43,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const etbFeeRate = cfg.etbWithdrawalFeeRate ?? 0.05;
 
   // ETB Deposit state
+  const [selectedDepositMethod, setSelectedDepositMethod] = useState<'telebirr' | 'cbe'>('telebirr');
+  const activeDepositInfo = selectedDepositMethod === 'telebirr' ? telebirrInfo : cbeInfo;
   const [etbDepositAmount, setEtbDepositAmount] = useState<string>('2000');
   const [etbDepositDate, setEtbDepositDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [etbReferenceNumber, setEtbReferenceNumber] = useState<string>('');
@@ -147,7 +150,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
     if (!etbReferenceNumber.trim()) {
       setDepositMsg({
-        text: 'Please enter your Commercial Bank of Ethiopia (CBE) Transaction / Reference ID.',
+        text: `Please enter your ${activeDepositInfo.bankName} Transaction / Reference ID.`,
         isError: true
       });
       return;
@@ -155,7 +158,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
     if (!etbDepositDate.trim()) {
       setDepositMsg({
-        text: 'Please select the date of your CBE deposit transfer.',
+        text: `Please select the date of your ${activeDepositInfo.bankName} deposit transfer.`,
         isError: true
       });
       return;
@@ -163,7 +166,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
     if (!paymentSlipUrl.trim()) {
       setDepositMsg({
-        text: 'Please upload your CBE transfer payment screenshot before submitting.',
+        text: `Please upload your ${activeDepositInfo.bankName} transfer payment screenshot before submitting.`,
         isError: true
       });
       return;
@@ -179,10 +182,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         referenceNumber: etbReferenceNumber.trim(),
         depositDate: etbDepositDate.trim(),
         paymentSlipUrl: paymentSlipUrl.trim(),
-        network: 'CBE Bank Transfer',
-        bankName: cbeInfo.bankName,
-        accountHolder: cbeInfo.accountHolder,
-        accountNumber: cbeInfo.accountNumber
+        network: selectedDepositMethod === 'telebirr' ? 'Telebirr' : 'CBE Bank Transfer',
+        bankName: activeDepositInfo.bankName,
+        accountHolder: activeDepositInfo.accountHolder,
+        accountNumber: activeDepositInfo.accountNumber
       });
       confetti({ particleCount: 50, spread: 50, origin: { y: 0.6 }, colors: ['#10b981', '#d8b268', '#f0d395'] });
       setDepositMsg({ text: res.message });
@@ -460,84 +463,112 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       )}
 
-      {/* 2. ETB CBE LOCAL BANK DEPOSIT TAB */}
+      {/* 2. ETB DEPOSIT TAB — TELEBIRR & CBE */}
       {activeSubTab === 'deposit' && (
         <div className="space-y-4">
-          <div className="rounded-3xl bg-[#0b1815] border border-emerald-500/40 p-5 space-y-3.5 shadow-xl">
+          <div className="rounded-3xl bg-[#0b1815] border border-emerald-500/40 p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between pb-2.5 border-b border-emerald-900/60">
               <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center justify-center shrink-0">
                   <Landmark size={18} />
                 </div>
                 <div>
-                  <h4 className="text-xs font-black text-white">Ethiopian Local Bank Deposit (ETB)</h4>
+                  <h4 className="text-xs font-black text-white">Official ETB Deposit Methods</h4>
                   <p className="text-[10px] text-emerald-300">Min. Deposit: {minEtbDeposit.toLocaleString()} ETB (ETB VIP 1)</p>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-extrabold border border-emerald-500/30">
-                Official CBE
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-extrabold border border-emerald-500/30 shrink-0">
+                Tap to select
               </span>
             </div>
 
-            <div className="space-y-2.5 text-xs">
-              <div className="p-3 rounded-2xl bg-black/50 border border-neutral-800">
-                <span className="text-[10px] uppercase font-bold text-neutral-400 block">Bank Name</span>
-                <span className="font-extrabold text-white text-sm mt-0.5 block">{cbeInfo.bankName}</span>
-              </div>
+            {/* Both Official Payment Methods */}
+            <div className="space-y-3">
+              {[
+                {
+                  id: 'telebirr' as const,
+                  title: 'Telebirr',
+                  badge: 'Mobile Money',
+                  accountNumber: telebirrInfo.accountNumber,
+                  accountHolder: telebirrInfo.accountHolder,
+                  accent: 'border-[#d8b268]/60 bg-[#d8b268]/10'
+                },
+                {
+                  id: 'cbe' as const,
+                  title: 'Commercial Bank of Ethiopia (CBE)',
+                  badge: 'Bank Transfer',
+                  accountNumber: cbeInfo.accountNumber,
+                  accountHolder: cbeInfo.accountHolder,
+                  accent: 'border-emerald-400/60 bg-emerald-500/10'
+                }
+              ].map((method) => {
+                const isSelected = selectedDepositMethod === method.id;
+                return (
+                  <div
+                    key={method.id}
+                    onClick={() => setSelectedDepositMethod(method.id)}
+                    className={`rounded-2xl border p-3.5 space-y-2.5 text-xs transition-all cursor-pointer ${
+                      isSelected ? method.accent : 'bg-black/45 border-neutral-800 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            isSelected ? 'border-emerald-400' : 'border-neutral-600'
+                          }`}
+                        >
+                          {isSelected && <span className="w-2 h-2 rounded-full bg-emerald-400" />}
+                        </span>
+                        <span className="font-extrabold text-white text-sm truncate">{method.title}</span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-[10px] font-bold text-neutral-300 shrink-0">
+                        {isSelected ? 'Selected' : method.badge}
+                      </span>
+                    </div>
 
-              <div className="p-3 rounded-2xl bg-black/50 border border-neutral-800 flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Account Number</span>
-                  <span className="font-mono font-black text-emerald-300 text-base tracking-wider select-all">
-                    {cbeInfo.isConfigured !== false &&
-                    cbeInfo.accountNumber &&
-                    !cbeInfo.accountNumber.toUpperCase().includes('CONFIGURE_IN_ENV') &&
-                    !cbeInfo.accountNumber.toUpperCase().includes('REPLACE_WITH_')
-                      ? cbeInfo.accountNumber
-                      : 'Not configured yet'}
-                  </span>
-                </div>
-                {cbeInfo.isConfigured !== false &&
-                  cbeInfo.accountNumber &&
-                  !cbeInfo.accountNumber.toUpperCase().includes('CONFIGURE_IN_ENV') &&
-                  !cbeInfo.accountNumber.toUpperCase().includes('REPLACE_WITH_') && (
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(cbeInfo.accountNumber, 'cbe-acct')}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1 shrink-0"
-                    >
-                      {copiedKey === 'cbe-acct' ? <Check size={14} /> : <Copy size={14} />}
-                      {copiedKey === 'cbe-acct' ? 'Copied' : 'Copy'}
-                    </button>
-                  )}
-              </div>
+                    <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-neutral-400 block">Account Number</span>
+                        <span className="font-mono font-black text-emerald-300 text-base tracking-wider select-all break-all">
+                          {method.accountNumber}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopy(method.accountNumber, `${method.id}-acct`);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === `${method.id}-acct` ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedKey === `${method.id}-acct` ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
 
-              <div className="p-3 rounded-2xl bg-black/50 border border-neutral-800 flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Account Holder</span>
-                  <span className="font-extrabold text-white text-sm">
-                    {cbeInfo.isConfigured !== false &&
-                    cbeInfo.accountHolder &&
-                    !cbeInfo.accountHolder.toUpperCase().includes('CONFIGURE_IN_ENV') &&
-                    !cbeInfo.accountHolder.toUpperCase().includes('REPLACE_WITH_')
-                      ? cbeInfo.accountHolder
-                      : 'Configure in server .env'}
-                  </span>
-                </div>
-                {cbeInfo.isConfigured !== false &&
-                  cbeInfo.accountHolder &&
-                  !cbeInfo.accountHolder.toUpperCase().includes('CONFIGURE_IN_ENV') &&
-                  !cbeInfo.accountHolder.toUpperCase().includes('REPLACE_WITH_') && (
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(cbeInfo.accountHolder, 'cbe-holder')}
-                      className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-bold flex items-center gap-1 shrink-0"
-                    >
-                      {copiedKey === 'cbe-holder' ? <Check size={14} /> : <Copy size={14} />}
-                      Copy
-                    </button>
-                  )}
-              </div>
+                    <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] uppercase font-bold text-neutral-400 block">Full Account Name</span>
+                        <span className="font-extrabold text-white text-sm select-all break-words">
+                          {method.accountHolder}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopy(method.accountHolder, `${method.id}-holder`);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === `${method.id}-holder` ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedKey === `${method.id}-holder` ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-200 space-y-1">
@@ -545,23 +576,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <Info size={12} /> Verification Rule:
               </p>
               <p>
-                {cbeInfo.isConfigured !== false &&
-                cbeInfo.accountHolder &&
-                !cbeInfo.accountHolder.toUpperCase().includes('CONFIGURE_IN_ENV') &&
-                !cbeInfo.accountHolder.toUpperCase().includes('REPLACE_WITH_') ? (
-                  <>
-                    Transfer ETB directly to <strong>{cbeInfo.bankName}</strong> ({cbeInfo.accountHolder}) and upload
-                    your receipt below. All ETB deposits remain <strong>Pending</strong> until manually verified and
-                    approved by Admin.
-                  </>
-                ) : (
-                  <>
-                    Official bank deposit credentials are not configured yet on the server. Please set{' '}
-                    <span className="font-mono">CBE_ACCOUNT_NUMBER</span> and{' '}
-                    <span className="font-mono">CBE_ACCOUNT_HOLDER</span> in the VPS <span className="font-mono">.env</span>{' '}
-                    before accepting member deposits.
-                  </>
-                )}
+                Transfer ETB directly to <strong>{activeDepositInfo.bankName}</strong> ({activeDepositInfo.accountHolder}) and upload
+                your receipt below. All ETB deposits remain <strong>Pending</strong> until manually verified and
+                approved by Admin.
               </p>
             </div>
           </div>
@@ -605,12 +622,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           </div>
 
           <div>
-            <label className="text-xs font-bold text-emerald-300 mb-1 block">CBE Transaction / Reference ID *</label>
+            <label className="text-xs font-bold text-emerald-300 mb-1 block">
+              {selectedDepositMethod === 'telebirr' ? 'Telebirr' : 'CBE'} Transaction / Reference ID *
+            </label>
             <input
               type="text"
               value={etbReferenceNumber}
               onChange={(e) => setEtbReferenceNumber(e.target.value)}
-              placeholder="e.g. FT25012ABCDE"
+              placeholder={selectedDepositMethod === 'telebirr' ? 'e.g. BL72ABC123' : 'e.g. FT25012ABCDE'}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-xs text-white placeholder-neutral-500 font-mono focus:outline-none focus:border-emerald-500"
             />
           </div>
@@ -629,7 +648,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-bold text-emerald-300">Upload CBE Transfer Receipt *</label>
+              <label className="text-xs font-bold text-emerald-300">
+                Upload {selectedDepositMethod === 'telebirr' ? 'Telebirr' : 'CBE'} Transfer Receipt *
+              </label>
               <span className="text-[10px] text-neutral-400 font-mono">Mandatory</span>
             </div>
 
@@ -645,7 +666,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               {!paymentSlipUrl ? (
                 <label htmlFor="slip-upload-input" className="flex flex-col items-center justify-center cursor-pointer py-3 text-center">
                   <UploadCloud size={32} className="text-emerald-400 mb-2" />
-                  <span className="text-xs font-bold text-white">Click to upload CBE payment receipt</span>
+                  <span className="text-xs font-bold text-white">
+                    Click to upload {selectedDepositMethod === 'telebirr' ? 'Telebirr' : 'CBE'} payment receipt
+                  </span>
                   <span className="text-[11px] text-neutral-400 mt-0.5">Supports PNG, JPG, JPEG (Max 64MB)</span>
                 </label>
               ) : (

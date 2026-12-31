@@ -37,7 +37,7 @@ import {
   verifyPostDeployment,
   getVerificationStatus
 } from './src/server/deployGuard';
-import { getPublicBankConfig } from './src/server/dbPaths';
+import { getPublicBankConfig, getPublicTelebirrConfig } from './src/server/dbPaths';
 import {
   APK_MIME_TYPE,
   MAX_APK_SIZE_BYTES,
@@ -1198,8 +1198,9 @@ app.get('/api/user', (req, res) => {
 // Batched public bootstrap endpoint: cuts 6 startup HTTP requests down to 1
 app.get('/api/bootstrap', (req, res) => {
   const cbeBankInfo = getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
+  const telebirrInfo = getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000);
   const config = { ...currencyConfig, etbCryptoWithdrawEnabled: false };
-  const etagSeed = `${db.lastUpdated || ''}|${tickets.length}|${categories.length}|${artists.length}|${notices.length}|${cbeBankInfo.isConfigured}|${config.etbMinDeposit}|${config.etbMinWithdrawal}`;
+  const etagSeed = `${db.lastUpdated || ''}|${tickets.length}|${categories.length}|${artists.length}|${notices.length}|${cbeBankInfo.accountNumber}|${telebirrInfo.accountNumber}|${config.etbMinDeposit}|${config.etbMinWithdrawal}`;
   const etag = `W/"${crypto.createHash('md5').update(etagSeed).digest('hex').slice(0, 12)}"`;
   res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   res.setHeader('ETag', etag);
@@ -1215,6 +1216,7 @@ app.get('/api/bootstrap', (req, res) => {
     notices,
     etbVipTiers: ETB_VIP_TIERS,
     cbeBankInfo,
+    telebirrInfo,
     ethiopianBanks: ETHIOPIAN_BANKS,
     config
   });
@@ -1234,6 +1236,7 @@ app.get('/api/currency-config', (_req, res) => {
     currency: 'ETB',
     etbVipTiers: ETB_VIP_TIERS,
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
+    telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
     ethiopianBanks: ETHIOPIAN_BANKS,
     config: { ...currencyConfig, etbCryptoWithdrawEnabled: false }
   });
@@ -1699,6 +1702,7 @@ app.get('/api/finance', (req, res) => {
     user,
     currencyConfig: { ...currencyConfig, etbCryptoWithdrawEnabled: false },
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
+    telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
     ethiopianBanks: ETHIOPIAN_BANKS,
     transactions: userTx,
     withdrawals: userWd,
@@ -1766,9 +1770,14 @@ app.post('/api/finance/deposit', (req, res) => {
     });
   }
 
+  const requestedBankName = String(req.body.bankName || '').toUpperCase();
+  const isTelebirrDeposit = requestedNetwork.includes('TELEBIRR') || requestedBankName.includes('TELEBIRR');
   const depAmount = parseFloat(amount);
   const cleanSlip = (paymentSlipUrl || '').trim();
-  const activeBankInfo = getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
+  const activeBankInfo = isTelebirrDeposit
+    ? getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000)
+    : getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
+  const activeNetworkLabel = isTelebirrDeposit ? 'Telebirr' : 'CBE Bank Transfer';
   const minEtbDep = currencyConfig.etbMinDeposit || activeBankInfo.minDeposit || 2000;
   if (isNaN(depAmount) || depAmount < minEtbDep) {
     return res.status(400).json({
@@ -1778,7 +1787,7 @@ app.post('/api/finance/deposit', (req, res) => {
 
   const cleanRef = (referenceNumber || txHash || '').trim();
   if (!cleanRef) {
-    return res.status(400).json({ error: 'Commercial Bank of Ethiopia (CBE) Transaction / Reference ID is required.' });
+    return res.status(400).json({ error: `${activeBankInfo.bankName} Transaction / Reference ID is required.` });
   }
 
   const duplicateTx = deposits.find(d =>
@@ -1809,7 +1818,7 @@ app.post('/api/finance/deposit', (req, res) => {
     currentUserBalance: prevEtbBal,
     amount: depAmount,
     currency: 'ETB',
-    network: 'CBE Bank Transfer',
+    network: activeNetworkLabel,
     bankName: activeBankInfo.bankName,
     accountHolder: activeBankInfo.accountHolder,
     accountNumber: activeBankInfo.accountNumber,
@@ -1832,23 +1841,23 @@ app.post('/api/finance/deposit', (req, res) => {
     category: 'deposit',
     amount: depAmount,
     currency: 'ETB',
-    network: 'CBE Bank Transfer',
+    network: activeNetworkLabel,
     previousBalance: prevEtbBal,
     newBalance: prevEtbBal,
     status: 'pending',
-    title: 'CBE Bank ETB Deposit Request',
-    description: `Deposit request of ${depAmount.toLocaleString()} ETB via Commercial Bank of Ethiopia (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
+    title: `${activeBankInfo.bankName} ETB Deposit Request`,
+    description: `Deposit request of ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
     txHash: cleanRef,
     createdAt: new Date().toISOString()
   });
 
   recalculateUserState(user.id);
-  persistDb(`ETB Deposit Request Submitted (Pending Admin Approval): ${depAmount.toLocaleString()} ETB by ${user.username}`);
+  persistDb(`ETB Deposit Request Submitted (Pending Admin Approval): ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} by ${user.username}`);
 
   broadcastAdminActivity({
     type: 'RECHARGE_SUBMITTED',
-    title: 'New ETB CBE Deposit Request',
-    description: `Member ${user.username} submitted ETB deposit #${depositId} for ${depAmount.toLocaleString()} ETB (CBE Ref: ${cleanRef})`,
+    title: `New ETB ${isTelebirrDeposit ? 'Telebirr' : 'CBE'} Deposit Request`,
+    description: `Member ${user.username} submitted ETB deposit #${depositId} for ${depAmount.toLocaleString()} ETB (${activeBankInfo.bankName} Ref: ${cleanRef})`,
     performedBy: `member:${user.username}`,
     targetType: 'deposit',
     targetId: depositId,
@@ -2771,6 +2780,7 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     totalEtbAssets,
     currencyConfig: { ...currencyConfig, etbCryptoWithdrawEnabled: false },
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
+    telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
     withdrawalsList: enrichedWithdrawals,
     depositsList: enrichedDeposits,
     referralsList: referrals,
@@ -3904,6 +3914,7 @@ app.get('/api/admin/currency-config', requireAdminAuth, (req, res) => {
     success: true,
     config: currencyConfig,
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
+    telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
     etbVipTiers: ETB_VIP_TIERS,
     usdVipTiers: VIP_TIERS
   });
@@ -4004,6 +4015,7 @@ app.get('/api/admin/reports/etb', requireAdminAuth, (req, res) => {
     generatedAt: new Date().toISOString(),
     config: currencyConfig,
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
+    telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
     totals: {
       totalEtbAvailable,
       totalEtbFrozen,

@@ -54,24 +54,47 @@ function isPlaceholderBankValue(value: string): boolean {
   return false;
 }
 
+export const DEFAULT_CBE_ACCOUNT_NUMBER = '1000707299577';
+export const DEFAULT_CBE_ACCOUNT_HOLDER = 'Riyad Yasin Adem';
+export const DEFAULT_TELEBIRR_ACCOUNT_NUMBER = '0980298413';
+export const DEFAULT_TELEBIRR_ACCOUNT_HOLDER = 'Riyad Yasin Adem';
+
 /**
- * Reads ETB bank deposit details from environment variables.
- * Never invents real bank credentials and returns isConfigured=false for empty or placeholder values.
+ * Reads ETB CBE bank deposit details from environment variables, falling back to
+ * the verified official MNG MUSIC account details when env values are unset or placeholders.
  */
 export function getPublicBankConfig(minDeposit: number = 2000): PublicBankConfig {
   const bankName = (process.env.CBE_BANK_NAME || '').trim() || 'Commercial Bank of Ethiopia (CBE)';
   const rawAccountNumber = (process.env.CBE_ACCOUNT_NUMBER || '').trim();
   const rawAccountHolder = (process.env.CBE_ACCOUNT_HOLDER || '').trim();
-  const hasRealAccountNumber = !isPlaceholderBankValue(rawAccountNumber);
-  const hasRealAccountHolder = !isPlaceholderBankValue(rawAccountHolder);
-  const isConfigured = hasRealAccountNumber && hasRealAccountHolder;
+  const hasEnvAccountNumber = !isPlaceholderBankValue(rawAccountNumber);
+  const hasEnvAccountHolder = !isPlaceholderBankValue(rawAccountHolder);
 
   return {
     bankName,
-    accountNumber: hasRealAccountNumber ? rawAccountNumber : 'CONFIGURE_IN_ENV',
-    accountHolder: hasRealAccountHolder ? rawAccountHolder : 'CONFIGURE_IN_ENV',
+    accountNumber: hasEnvAccountNumber ? rawAccountNumber : DEFAULT_CBE_ACCOUNT_NUMBER,
+    accountHolder: hasEnvAccountHolder ? rawAccountHolder : DEFAULT_CBE_ACCOUNT_HOLDER,
     minDeposit,
-    isConfigured
+    isConfigured: true
+  };
+}
+
+/**
+ * Reads ETB Telebirr deposit details from environment variables, falling back to
+ * the verified official MNG MUSIC Telebirr account details when env values are unset or placeholders.
+ */
+export function getPublicTelebirrConfig(minDeposit: number = 2000): PublicBankConfig {
+  const rawAccountNumber = (process.env.TELEBIRR_ACCOUNT_NUMBER || '').trim();
+  const rawAccountHolder = (process.env.TELEBIRR_ACCOUNT_HOLDER || '').trim();
+  const hasEnvAccountNumber = !isPlaceholderBankValue(rawAccountNumber);
+  const hasEnvAccountHolder = !isPlaceholderBankValue(rawAccountHolder);
+
+  return {
+    bankName: 'Telebirr',
+    accountNumber: hasEnvAccountNumber ? rawAccountNumber : DEFAULT_TELEBIRR_ACCOUNT_NUMBER,
+    accountHolder: hasEnvAccountHolder ? rawAccountHolder : DEFAULT_TELEBIRR_ACCOUNT_HOLDER,
+    minDeposit,
+    isConfigured: true
   };
 }
 

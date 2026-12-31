@@ -136,11 +136,20 @@ export const ETB_VIP_TIERS: VIPTier[] = [
   }
 ];
 
+export const ETB_TELEBIRR_INFO = {
+  bankName: 'Telebirr',
+  accountNumber: '0980298413',
+  accountHolder: 'Riyad Yasin Adem',
+  minDeposit: 2000,
+  isConfigured: true
+};
+
 export const ETB_CBE_BANK_INFO = {
   bankName: 'Commercial Bank of Ethiopia (CBE)',
-  accountNumber: 'CONFIGURE_IN_ENV',
-  accountHolder: 'CONFIGURE_IN_ENV',
-  minDeposit: 2000
+  accountNumber: '1000707299577',
+  accountHolder: 'Riyad Yasin Adem',
+  minDeposit: 2000,
+  isConfigured: true
 };
 
 export const ETHIOPIAN_BANKS: string[] = [

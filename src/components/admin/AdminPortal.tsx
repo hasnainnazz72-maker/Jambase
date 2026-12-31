@@ -948,27 +948,36 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
 
             {/* Official CBE Receiving Bank + Core ETB Totals */}
             <div className="grid grid-cols-1 lg:grid-cols-4 gap-3.5">
-              <div className="p-4 rounded-2xl bg-[#11131a] border border-amber-500/30 space-y-2">
+              <div className="p-4 rounded-2xl bg-[#11131a] border border-amber-500/30 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-bold text-amber-300">
-                  <span>Official ETB Deposit Bank</span>
+                  <span>Official ETB Deposit Accounts</span>
                   <Building2 size={15} />
                 </div>
-                <div className="text-xs font-bold text-white">
-                  {etbReport?.cbeBankInfo?.bankName || 'Commercial Bank of Ethiopia (CBE)'}
+                <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 space-y-1 font-mono text-[11px]">
+                  <div className="text-[10px] font-sans font-bold text-[#f0d395]">Telebirr</div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Acct #:</span>
+                    <span className="text-amber-300 font-bold">{etbReport?.telebirrInfo?.accountNumber || overview?.telebirrInfo?.accountNumber || '0980298413'}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Name:</span>
+                    <span className="text-white font-bold text-right">{etbReport?.telebirrInfo?.accountHolder || overview?.telebirrInfo?.accountHolder || 'Riyad Yasin Adem'}</span>
+                  </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-black/60 border border-neutral-800 space-y-1 font-mono text-[11px]">
-                  <div className="flex justify-between">
+                  <div className="text-[10px] font-sans font-bold text-emerald-300">{etbReport?.cbeBankInfo?.bankName || 'Commercial Bank of Ethiopia (CBE)'}</div>
+                  <div className="flex justify-between gap-2">
                     <span className="text-neutral-400">Acct #:</span>
-                    <span className="text-amber-300 font-bold">{etbReport?.cbeBankInfo?.accountNumber || overview?.cbeBankInfo?.accountNumber || 'CONFIGURE_IN_ENV'}</span>
+                    <span className="text-emerald-300 font-bold">{etbReport?.cbeBankInfo?.accountNumber || overview?.cbeBankInfo?.accountNumber || '1000707299577'}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-neutral-400">Holder:</span>
-                    <span className="text-white font-bold">{etbReport?.cbeBankInfo?.accountHolder || overview?.cbeBankInfo?.accountHolder || 'CONFIGURE_IN_ENV'}</span>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-400">Name:</span>
+                    <span className="text-white font-bold text-right">{etbReport?.cbeBankInfo?.accountHolder || overview?.cbeBankInfo?.accountHolder || 'Riyad Yasin Adem'}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-neutral-400">Min Deposit:</span>
-                    <span className="text-emerald-300 font-bold">{(etbReport?.config?.etbMinDeposit ?? currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB</span>
-                  </div>
+                </div>
+                <div className="flex justify-between font-mono text-[11px] pt-0.5">
+                  <span className="text-neutral-400">Min Deposit:</span>
+                  <span className="text-emerald-300 font-bold">{(etbReport?.config?.etbMinDeposit ?? currencyConfig?.etbMinDeposit ?? 2000).toLocaleString()} ETB</span>
                 </div>
               </div>
 

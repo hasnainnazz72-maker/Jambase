@@ -83,6 +83,13 @@ export interface FinanceResponse {
     minDeposit: number;
     isConfigured?: boolean;
   };
+  telebirrInfo?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+    isConfigured?: boolean;
+  };
   ethiopianBanks?: string[];
   transactions: Transaction[];
   withdrawals: WithdrawalRequest[];
@@ -94,6 +101,13 @@ export interface CurrencyConfigResponse {
   usdVipTiers: VIPTier[];
   etbVipTiers: VIPTier[];
   cbeBankInfo: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+    isConfigured?: boolean;
+  };
+  telebirrInfo?: {
     bankName: string;
     accountNumber: string;
     accountHolder: string;
@@ -167,6 +181,13 @@ export interface AdminOverviewResponse {
   totalEtbAssets?: number;
   currencyConfig?: PlatformCurrencyConfig;
   cbeBankInfo?: {
+    bankName: string;
+    accountNumber: string;
+    accountHolder: string;
+    minDeposit: number;
+    isConfigured?: boolean;
+  };
+  telebirrInfo?: {
     bankName: string;
     accountNumber: string;
     accountHolder: string;
@@ -421,6 +442,7 @@ export const api = {
     etbVipTiers: VIPTier[];
     config: PlatformCurrencyConfig;
     cbeBankInfo?: CurrencyConfigResponse['cbeBankInfo'];
+    telebirrInfo?: CurrencyConfigResponse['telebirrInfo'];
     ethiopianBanks?: string[];
   }> {
     try {
@@ -440,6 +462,7 @@ export const api = {
                 etbVipTiers: data.etbVipTiers || [],
                 config: data.config || null,
                 cbeBankInfo: data.cbeBankInfo || null,
+                telebirrInfo: data.telebirrInfo || null,
                 ethiopianBanks: data.ethiopianBanks || []
               })
             );
@@ -465,6 +488,7 @@ export const api = {
       etbVipTiers: currencyCfg?.etbVipTiers || [],
       config: currencyCfg?.config as PlatformCurrencyConfig,
       cbeBankInfo: currencyCfg?.cbeBankInfo,
+      telebirrInfo: currencyCfg?.telebirrInfo,
       ethiopianBanks: currencyCfg?.ethiopianBanks
     };
   },
@@ -1219,6 +1243,7 @@ export const api = {
     success: boolean;
     config: PlatformCurrencyConfig;
     cbeBankInfo: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
+    telebirrInfo?: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
     etbVipTiers: VIPTier[];
     usdVipTiers: VIPTier[];
   }> {
@@ -1250,6 +1275,7 @@ export const api = {
     generatedAt: string;
     config: PlatformCurrencyConfig;
     cbeBankInfo: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
+    telebirrInfo?: { bankName: string; accountNumber: string; accountHolder: string; minDeposit: number };
     totals: {
       totalEtbAvailable: number;
       totalEtbFrozen: number;
