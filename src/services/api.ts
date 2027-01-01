@@ -218,42 +218,124 @@ export const getAdminToken = () => adminAuthToken;
 
 let memberUserId: string = (typeof window !== 'undefined' && localStorage.getItem('jambase_member_user_id')) || '';
 let memberAuthToken: string = (typeof window !== 'undefined' && localStorage.getItem('jambase_member_token')) || '';
+let sessionEpoch: number = 0;
+let activeMemberAbortController: AbortController | null = typeof AbortController !== 'undefined' ? new AbortController() : null;
 
-export const setMemberToken = (token: string) => {
-  memberAuthToken = token;
-  if (typeof window !== 'undefined') {
-    if (token) {
-      localStorage.setItem('jambase_member_token', token);
-    } else {
-      localStorage.removeItem('jambase_member_token');
+const MEMBER_STORAGE_KEY_PREFIXES = ['jambase_member_', 'mng_member_', 'mng_user_'];
+const LEGACY_AUTH_COOKIES = [
+  'mng_token',
+  'mng_session',
+  'mng_member_token',
+  'jambase_member_token',
+  'jambase_member_user_id',
+  'jambase_session',
+  'token',
+  'session',
+  'auth_token'
+];
+
+export const getSessionEpoch = () => sessionEpoch;
+
+const resetMemberAbortController = () => {
+  if (activeMemberAbortController) {
+    try {
+      activeMemberAbortController.abort();
+    } catch {}
+  }
+  activeMemberAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+};
+
+export const getMemberRequestSignal = (): AbortSignal | undefined => activeMemberAbortController?.signal;
+
+const clearBrowserAuthCookies = () => {
+  if (typeof document === 'undefined') return;
+  try {
+    const cookieNames = new Set<string>(LEGACY_AUTH_COOKIES);
+    const existing = document.cookie ? document.cookie.split(';') : [];
+    for (const part of existing) {
+      const name = part.split('=')[0]?.trim();
+      if (name && /token|session|auth|member|user|jambase|mng/i.test(name)) {
+        cookieNames.add(name);
+      }
     }
+    const hostname = window.location.hostname;
+    for (const name of cookieNames) {
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/; SameSite=Lax`;
+      if (hostname && hostname.includes('.')) {
+        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/; domain=.${hostname}; SameSite=Lax`;
+      }
+    }
+  } catch {}
+};
+
+const clearAllMemberStorage = () => {
+  if (typeof window === 'undefined') return;
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (!key) continue;
+        if (MEMBER_STORAGE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+          toRemove.push(key);
+        }
+      }
+      for (const key of toRemove) {
+        store.removeItem(key);
+      }
+    } catch {}
   }
 };
 
-export const getMemberToken = () => {
-  if (!memberAuthToken && typeof window !== 'undefined') {
+const persistMemberToken = (token: string) => {
+  memberAuthToken = token;
+  if (typeof window !== 'undefined') {
     try {
-      memberAuthToken = localStorage.getItem('jambase_member_token') || '';
+      if (token) {
+        localStorage.setItem('jambase_member_token', token);
+      } else {
+        localStorage.removeItem('jambase_member_token');
+      }
+    } catch {}
+  }
+};
+
+const persistMemberUserId = (userId: string) => {
+  memberUserId = userId;
+  if (typeof window !== 'undefined') {
+    try {
+      if (userId) {
+        localStorage.setItem('jambase_member_user_id', userId);
+      } else {
+        localStorage.removeItem('jambase_member_user_id');
+      }
+    } catch {}
+  }
+};
+
+export const setMemberToken = (token: string) => persistMemberToken(token);
+
+export const getMemberToken = () => {
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = localStorage.getItem('jambase_member_token') || '';
+      if (stored !== memberAuthToken) {
+        memberAuthToken = stored;
+      }
     } catch {}
   }
   return memberAuthToken;
 };
 
-export const setMemberUserId = (userId: string) => {
-  memberUserId = userId;
-  if (typeof window !== 'undefined') {
-    if (userId) {
-      localStorage.setItem('jambase_member_user_id', userId);
-    } else {
-      localStorage.removeItem('jambase_member_user_id');
-    }
-  }
-};
+export const setMemberUserId = (userId: string) => persistMemberUserId(userId);
 
 export const getMemberUserId = () => {
-  if (!memberUserId && typeof window !== 'undefined') {
+  if (typeof window !== 'undefined') {
     try {
-      memberUserId = localStorage.getItem('jambase_member_user_id') || '';
+      const stored = localStorage.getItem('jambase_member_user_id') || '';
+      if (stored !== memberUserId) {
+        memberUserId = stored;
+      }
     } catch {}
   }
   return memberUserId;
@@ -261,19 +343,36 @@ export const getMemberUserId = () => {
 
 /**
  * Persists an authenticated user session to localStorage.
- * Ensures the session survives page reloads, referral link clicks, and browser restarts.
+ * NEVER reuses a previous account's token when switching users.
  */
 export const setMemberSession = (user: User, token?: string) => {
   if (!user || !user.id) return;
-  setMemberUserId(user.id);
-  const finalToken = token || getMemberToken() || `jwt-${user.id}-${Date.now()}`;
-  setMemberToken(finalToken);
+  const currentUid = getMemberUserId();
+  const isAccountSwitch = Boolean(currentUid && currentUid !== user.id);
+
+  if (token) {
+    // Explicit fresh authentication (login/register): wipe any prior user state and start a new epoch
+    sessionEpoch += 1;
+    resetMemberAbortController();
+    clearAllMemberStorage();
+    clearBrowserAuthCookies();
+    persistMemberUserId(user.id);
+    persistMemberToken(token);
+  } else {
+    // Metadata refresh only: strictly refuse to switch users or reuse another user's token
+    if (!currentUid || isAccountSwitch) return;
+    const existingToken = getMemberToken();
+    if (!existingToken) return;
+  }
 
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem('jambase_member_authenticated', 'true');
       localStorage.setItem('jambase_member_username', user.username || '');
-      localStorage.setItem('jambase_member_user', JSON.stringify(user));
+      const sanitized: any = { ...user };
+      delete sanitized.password;
+      delete sanitized.passwordHint;
+      localStorage.setItem('jambase_member_user', JSON.stringify(sanitized));
       // Clear pending referral code once registration/login completes so it cannot overwrite existing user
       localStorage.removeItem('jambase_locked_referral');
     } catch {}
@@ -281,52 +380,44 @@ export const setMemberSession = (user: User, token?: string) => {
 };
 
 /**
- * Checks synchronously whether a valid active user session is present on this device.
+ * Checks synchronously whether a valid active user session (userId + real token) is present on this device.
  */
 export const hasActiveMemberSession = (): boolean => {
   if (typeof window === 'undefined') return false;
   try {
     const isAuth = localStorage.getItem('jambase_member_authenticated');
     if (isAuth !== 'true') return false;
-    const uid = localStorage.getItem('jambase_member_user_id') || memberUserId;
-    const token = localStorage.getItem('jambase_member_token') || memberAuthToken;
-
-    if (uid && uid.trim().length > 0) return true;
-    if (token && token.trim().length > 0) return true;
-    return false;
+    const uid = localStorage.getItem('jambase_member_user_id') || '';
+    const token = localStorage.getItem('jambase_member_token') || '';
+    return Boolean(uid.trim().length > 0 && token.trim().length > 0);
   } catch {
     return false;
   }
 };
 
 /**
- * Clears all active member session data upon logout.
+ * Clears all active member session data, revokes in-flight requests, bumps epoch, and clears cookies.
  */
 export const clearMemberSession = () => {
-  setMemberUserId('');
-  setMemberToken('');
-  if (typeof window !== 'undefined') {
-    try {
-      localStorage.removeItem('jambase_member_user_id');
-      localStorage.removeItem('jambase_member_token');
-      localStorage.removeItem('jambase_member_authenticated');
-      localStorage.removeItem('jambase_member_username');
-      localStorage.removeItem('jambase_member_user');
-    } catch {}
-  }
+  sessionEpoch += 1;
+  resetMemberAbortController();
+  memberUserId = '';
+  memberAuthToken = '';
+  clearAllMemberStorage();
+  clearBrowserAuthCookies();
 };
 
 const getUserHeaders = (extra: Record<string, string> = {}) => {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Cache-Control': 'no-cache',
+    'Pragma': 'no-cache',
     ...extra
   };
   const uid = getMemberUserId();
-  if (uid) {
-    headers['X-User-Id'] = uid;
-  }
   const token = getMemberToken();
-  if (token) {
+  if (uid && token) {
+    headers['X-User-Id'] = uid;
     headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
@@ -421,7 +512,9 @@ export const api = {
 
   async getUser(): Promise<User> {
     const res = await fetch('/api/user', {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) {
       let message = `Failed to fetch user (${res.status})`;
@@ -575,7 +668,9 @@ export const api = {
 
   async getPurchases(): Promise<TicketPurchase[]> {
     const res = await fetch('/api/purchases', {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch purchases');
     return res.json();
@@ -584,7 +679,9 @@ export const api = {
   async getIncome(currency?: CurrencyCode): Promise<IncomeResponse> {
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
     const res = await fetch(`/api/income${query}`, {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch income summary');
     return res.json();
@@ -593,7 +690,9 @@ export const api = {
   async getLedgerBreakdown(currency?: CurrencyCode): Promise<any> {
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
     const res = await fetch(`/api/ledger/breakdown${query}`, {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch ledger breakdown');
     return res.json();
@@ -673,7 +772,9 @@ export const api = {
   async getFinance(currency?: CurrencyCode | 'ALL'): Promise<FinanceResponse> {
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
     const res = await fetch(`/api/finance${query}`, {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch finance data');
     return res.json();
@@ -752,7 +853,9 @@ export const api = {
 
   async getTeam(): Promise<TeamResponse> {
     const res = await fetch('/api/team', {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch team data');
     return res.json();
@@ -776,7 +879,9 @@ export const api = {
   }> {
     const query = currency ? `?currency=${encodeURIComponent(currency)}` : '';
     const res = await fetch(`/api/task-commissions${query}`, {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch task commission ledger');
     return res.json();
@@ -784,7 +889,9 @@ export const api = {
 
   async getTasks(): Promise<TaskItem[]> {
     const res = await fetch('/api/tasks', {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch tasks');
     return res.json();
@@ -792,7 +899,9 @@ export const api = {
 
   async getTasksDashboard(): Promise<TasksDashboardResponse> {
     const res = await fetch('/api/tasks/dashboard', {
-      headers: getUserHeaders()
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
     });
     if (!res.ok) throw new Error('Failed to fetch referral reward dashboard');
     return res.json();
@@ -975,27 +1084,49 @@ export const api = {
   },
 
   async registerUser(regData: { username: string; countryCode: string; phone: string; password: string; referralCode?: string; preferredCurrency?: CurrencyCode }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
+    const priorToken = getMemberToken();
+    clearMemberSession();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache'
+    };
+    if (priorToken) headers['Authorization'] = `Bearer ${priorToken}`;
     const res = await fetchWithTimeout('/api/auth/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
+      cache: 'no-store',
       body: JSON.stringify(regData)
     }, 20000);
     const data = await safeJson(res, 'Registration failed');
-    if (data.user?.id) {
+    if (data.user?.id && data.token) {
       setMemberSession(data.user, data.token);
+    } else {
+      throw new Error('Registration did not return a valid session token.');
     }
     return data;
   },
 
   async loginUser(loginData: { username: string; password: string }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
+    const priorToken = getMemberToken();
+    clearMemberSession();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache'
+    };
+    if (priorToken) headers['Authorization'] = `Bearer ${priorToken}`;
     const res = await fetchWithTimeout('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
+      cache: 'no-store',
       body: JSON.stringify(loginData)
     }, 15000);
     const data = await safeJson(res, 'Invalid username or password. Please check your credentials and try again.');
-    if (data.user?.id) {
+    if (data.user?.id && data.token) {
       setMemberSession(data.user, data.token);
+    } else {
+      throw new Error('Login did not return a valid session token.');
     }
     return data;
   },
@@ -1004,15 +1135,26 @@ export const api = {
     if (!hasActiveMemberSession()) {
       return { authenticated: false, user: null };
     }
+    const reqEpoch = getSessionEpoch();
+    const reqUserId = getMemberUserId();
     try {
       const res = await fetch('/api/auth/session', {
-        headers: getUserHeaders()
+        headers: getUserHeaders(),
+        cache: 'no-store',
+        signal: getMemberRequestSignal()
       });
+      if (reqEpoch !== getSessionEpoch() || reqUserId !== getMemberUserId()) {
+        return { authenticated: false, user: null };
+      }
       if (!res.ok) {
+        clearMemberSession();
         return { authenticated: false, user: null };
       }
       const data = await res.json();
-      if (data.authenticated && data.user) {
+      if (reqEpoch !== getSessionEpoch() || reqUserId !== getMemberUserId()) {
+        return { authenticated: false, user: null };
+      }
+      if (data.authenticated && data.user && data.user.id === reqUserId) {
         setMemberSession(data.user);
         return { authenticated: true, user: data.user };
       } else {
@@ -1020,13 +1162,31 @@ export const api = {
         return { authenticated: false, user: null };
       }
     } catch {
-      // Network interruption fallback: keep active session so user is not logged out during connectivity glitches
-      return { authenticated: true, user: null };
+      return { authenticated: false, user: null };
     }
   },
 
   logoutUser() {
+    const tokenToRevoke = getMemberToken();
     clearMemberSession();
+    if (typeof fetch !== 'undefined') {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
+      };
+      if (tokenToRevoke) {
+        headers['Authorization'] = `Bearer ${tokenToRevoke}`;
+      }
+      try {
+        void fetch('/api/auth/logout', {
+          method: 'POST',
+          headers,
+          cache: 'no-store',
+          keepalive: true
+        }).catch(() => {});
+      } catch {}
+    }
   },
 
   // VIP Data Protection & Disaster Recovery APIs

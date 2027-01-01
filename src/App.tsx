@@ -40,7 +40,9 @@ import {
   TeamResponse,
   hasActiveMemberSession,
   setMemberSession,
-  clearMemberSession
+  clearMemberSession,
+  getSessionEpoch,
+  getMemberUserId
 } from './services/api';
 import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from './data/seedData';
 
@@ -73,10 +75,14 @@ export default function App() {
   const [user, setUser] = useState<User | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
-      const isAuth = localStorage.getItem('jambase_member_authenticated');
+      if (!hasActiveMemberSession()) return null;
+      const storedUid = getMemberUserId();
       const savedUser = localStorage.getItem('jambase_member_user');
-      if (isAuth === 'true' && savedUser) {
-        return JSON.parse(savedUser);
+      if (storedUid && savedUser) {
+        const parsed = JSON.parse(savedUser);
+        if (parsed && parsed.id === storedUid) {
+          return parsed;
+        }
       }
     } catch {}
     return null;
@@ -229,46 +235,80 @@ export default function App() {
     };
   }, []);
 
-  const handleLogout = useCallback(() => {
-    api.logoutUser();
+  const resetMemberUiState = useCallback((resetTab: boolean = true) => {
     setUser(null);
     setTasks([]);
     setIncomeData(null);
     setFinanceData(null);
     setTeamData(null);
+    setSelectedTicket(null);
+    setCurrentTrack(null);
+    setShowNotifications(false);
+    setShowCustomerServiceModal(false);
+    if (resetTab) {
+      setCurrentTab('home');
+      currentTabRef.current = 'home';
+    }
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    api.logoutUser();
+    resetMemberUiState(true);
+    try {
+      window.history.replaceState(null, '', '/');
+    } catch {}
     showToast('Signed out successfully.');
     setAuthModalMode('login');
     setShowAuthModal(true);
-  }, [showToast]);
+  }, [resetMemberUiState, showToast]);
 
   const loadTabPrivateData = useCallback(async (tab: TabType, force: boolean = false) => {
     if (!hasActiveMemberSession()) return;
+    const reqEpoch = getSessionEpoch();
+    const reqUserId = getMemberUserId();
+    const isStale = () =>
+      reqEpoch !== getSessionEpoch() ||
+      reqUserId !== getMemberUserId() ||
+      !hasActiveMemberSession();
+
     try {
       if (tab === 'grab') {
         if (force || !incomeData) {
           const res = await api.getIncome('ETB').catch(() => null);
-          if (res) setIncomeData(res);
+          if (res && !isStale()) setIncomeData(res);
         }
       } else if (tab === 'finance') {
         if (force || !financeData) {
           const res = await api.getFinance('ETB').catch(() => null);
-          if (res) setFinanceData(res);
+          if (res && !isStale()) setFinanceData(res);
         }
       } else if (tab === 'mine') {
         const tasksToRun: Promise<void>[] = [];
         if (force || !incomeData) {
-          tasksToRun.push(api.getIncome('ETB').then((r) => setIncomeData(r)).catch(() => {}));
+          tasksToRun.push(
+            api.getIncome('ETB')
+              .then((r) => { if (!isStale()) setIncomeData(r); })
+              .catch(() => {})
+          );
         }
         if (force || !financeData) {
-          tasksToRun.push(api.getFinance('ETB').then((r) => setFinanceData(r)).catch(() => {}));
+          tasksToRun.push(
+            api.getFinance('ETB')
+              .then((r) => { if (!isStale()) setFinanceData(r); })
+              .catch(() => {})
+          );
         }
         if (force || !teamData) {
-          tasksToRun.push(api.getTeam().then((r) => setTeamData(r)).catch(() => {}));
+          tasksToRun.push(
+            api.getTeam()
+              .then((r) => { if (!isStale()) setTeamData(r); })
+              .catch(() => {})
+          );
         }
         if (tasksToRun.length > 0) await Promise.all(tasksToRun);
       } else if (tab === 'task') {
         const tasksRes = await api.getTasks().catch(() => null);
-        if (tasksRes) setTasks(tasksRes);
+        if (tasksRes && !isStale()) setTasks(tasksRes);
       }
     } catch {}
   }, [incomeData, financeData, teamData]);
@@ -298,10 +338,17 @@ export default function App() {
 
   // Primary data fetcher: 1 batched public bootstrap call + lightweight active-tab member refresh
   const loadAllData = useCallback(async (forceTabRefresh: boolean = true) => {
+    const reqEpoch = getSessionEpoch();
+    const reqUserId = getMemberUserId();
+    const isStaleMember = () =>
+      reqEpoch !== getSessionEpoch() ||
+      reqUserId !== getMemberUserId() ||
+      !hasActiveMemberSession();
+
     try {
       const bootstrapPromise = api.getBootstrap();
 
-      if (!hasActiveMemberSession()) {
+      if (!hasActiveMemberSession() || !reqUserId) {
         const boot = await bootstrapPromise;
         setTickets(boot.tickets || []);
         setArtists(boot.artists || []);
@@ -309,11 +356,9 @@ export default function App() {
         setNotices(boot.notices || []);
         if (boot.etbVipTiers?.length) setEtbVipTiers(boot.etbVipTiers);
         if (boot.config) setCurrencyConfig(boot.config);
-        setUser(null);
-        setTasks([]);
-        setIncomeData(null);
-        setFinanceData(null);
-        setTeamData(null);
+        if (!hasActiveMemberSession()) {
+          resetMemberUiState(false);
+        }
         return;
       }
 
@@ -330,9 +375,12 @@ export default function App() {
       if (boot.etbVipTiers?.length) setEtbVipTiers(boot.etbVipTiers);
       if (boot.config) setCurrencyConfig(boot.config);
 
-      if (!userData || !userData.id) {
+      // Ignore stale responses if the user logged out or switched accounts while this request was in flight
+      if (isStaleMember()) return;
+
+      if (!userData || !userData.id || userData.id !== reqUserId) {
         clearMemberSession();
-        setUser(null);
+        resetMemberUiState(true);
         return;
       }
 
@@ -346,6 +394,9 @@ export default function App() {
         await loadTabPrivateData(activeTab, true);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError' || isStaleMember()) {
+        return;
+      }
       const isAuthError =
         err?.status === 401 ||
         err?.status === 404 ||
@@ -354,16 +405,54 @@ export default function App() {
         err?.message?.includes('unauthorized');
       if (isAuthError) {
         clearMemberSession();
-        setUser(null);
-        setTasks([]);
-        setIncomeData(null);
-        setFinanceData(null);
-        setTeamData(null);
+        resetMemberUiState(true);
         return;
       }
       console.error('Failed to load initial data from server', err);
     }
-  }, [loadTabPrivateData]);
+  }, [loadTabPrivateData, resetMemberUiState]);
+
+  // Keep session strictly synced across tabs and mobile browser Back/Forward cache (bfcache)
+  useEffect(() => {
+    const syncSessionState = () => {
+      if (isAdminLocation()) return;
+      if (!hasActiveMemberSession()) {
+        resetMemberUiState(true);
+        return;
+      }
+      const currentUid = getMemberUserId();
+      setUser((prev) => {
+        if (prev && prev.id !== currentUid) {
+          setTasks([]);
+          setIncomeData(null);
+          setFinanceData(null);
+          setTeamData(null);
+          return null;
+        }
+        return prev;
+      });
+      void loadAllData(true);
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith('jambase_member_') || event.key.startsWith('mng_member_')) {
+        syncSessionState();
+      }
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        syncSessionState();
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [loadAllData, resetMemberUiState]);
 
   // Admin routes (/admin, #/admin) always render AdminPortal directly.
   // Admin authentication is strictly enforced server-side via POST /api/admin/login and Bearer admin tokens,
@@ -583,6 +672,7 @@ export default function App() {
 
           {showAuthModal && (
             <AuthModal
+              key={`${authModalMode}-${user?.id || 'guest'}`}
               isOpen={showAuthModal}
               onClose={() => {
                 setShowAuthModal(false);
@@ -593,17 +683,26 @@ export default function App() {
                 } catch (e) {}
               }}
               onSuccess={(authenticatedUser) => {
+                // Wipe all previous account UI state before displaying the newly authenticated member
+                setTasks([]);
+                setIncomeData(null);
+                setFinanceData(null);
+                setTeamData(null);
+                setSelectedTicket(null);
+                setCurrentTrack(null);
+                setShowNotifications(false);
+                setShowCustomerServiceModal(false);
                 setUser(authenticatedUser);
-                setMemberSession(authenticatedUser);
                 setShowAuthModal(false);
                 setLockedReferralCode('');
                 setIsReferralLocked(false);
                 showToast(`Welcome ${authenticatedUser.username}! Successfully authenticated.`);
+                currentTabRef.current = 'mine';
                 setCurrentTab('mine');
                 try {
                   window.history.replaceState(null, '', '/');
                 } catch (e) {}
-                loadAllData(true);
+                void loadAllData(true);
               }}
               initialMode={authModalMode}
               initialReferralCode={lockedReferralCode}

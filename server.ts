@@ -174,6 +174,41 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '64mb' }));
 app.use(express.urlencoded({ extended: true, limit: '64mb' }));
 
+// Prevent mobile browsers, WebViews, and reverse proxies from caching private auth/member/admin responses
+const PRIVATE_NO_STORE_PREFIXES = [
+  '/api/auth',
+  '/api/user',
+  '/api/finance',
+  '/api/income',
+  '/api/team',
+  '/api/tasks',
+  '/api/task-commissions',
+  '/api/purchases',
+  '/api/ledger',
+  '/api/grab',
+  '/api/tickets/purchase',
+  '/api/tickets/claim-profit',
+  '/api/tickets/settle',
+  '/api/welfare',
+  '/api/upload',
+  '/api/admin'
+];
+
+function applyNoStoreHeaders(res: express.Response) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, private, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Vary', 'Authorization, X-User-Id, Cookie');
+}
+
+app.use((req, res, next) => {
+  const pathLower = (req.path || '').toLowerCase();
+  if (PRIVATE_NO_STORE_PREFIXES.some(prefix => pathLower === prefix || pathLower.startsWith(`${prefix}/`))) {
+    applyNoStoreHeaders(res);
+  }
+  next();
+});
+
 // Immediate Body Parser / Payload Too Large error trap
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err && (err.type === 'entity.too.large' || err.status === 413 || err.statusCode === 413)) {
@@ -888,27 +923,98 @@ setInterval(() => {
 }, 2000);
 
 /**
- * Safely resolves the active user ID from HTTP headers (X-User-Id, Bearer token) or query params.
- * Returns null if no authenticated member is found.
+ * Server-side revocable member session store (opaque random tokens, never persisted into member database records).
  */
-function resolveUserId(req: express.Request): string | null {
-  const headerUserId = req.headers['x-user-id'] as string;
-  if (headerUserId && users[headerUserId]) return headerUserId;
+const MEMBER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const activeMemberSessions = new Map<string, { userId: string; createdAt: number; expiresAt: number }>();
+const revokedMemberTokens = new Set<string>();
+const LEGACY_MEMBER_COOKIE_NAMES = [
+  'mng_token',
+  'mng_session',
+  'mng_member_token',
+  'jambase_member_token',
+  'jambase_member_user_id',
+  'jambase_session',
+  'token',
+  'session',
+  'auth_token'
+];
 
-  const authHeader = req.headers['authorization'] || '';
-  if (authHeader.startsWith('Bearer jwt-')) {
-    const raw = authHeader.slice(7);
-    const lastDash = raw.lastIndexOf('-');
-    if (lastDash > 4) {
-      const tokenUserId = raw.substring(4, lastDash);
-      if (tokenUserId && users[tokenUserId]) return tokenUserId;
+function extractBearerToken(req: express.Request): string {
+  const authHeader = req.headers['authorization'];
+  if (typeof authHeader !== 'string') return '';
+  if (!authHeader.startsWith('Bearer ')) return '';
+  return authHeader.slice(7).trim();
+}
+
+function pruneExpiredMemberSessions() {
+  const now = Date.now();
+  if (activeMemberSessions.size > 5000) {
+    for (const [tok, sess] of activeMemberSessions.entries()) {
+      if (sess.expiresAt <= now) activeMemberSessions.delete(tok);
     }
   }
+  if (revokedMemberTokens.size > 10000) {
+    revokedMemberTokens.clear();
+  }
+}
 
-  const queryUserId = req.query.userId as string;
-  if (queryUserId && users[queryUserId]) return queryUserId;
+function createMemberSessionToken(userId: string): string {
+  pruneExpiredMemberSessions();
+  const now = Date.now();
+  const token = `mng_${crypto.randomBytes(32).toString('hex')}`;
+  activeMemberSessions.set(token, {
+    userId,
+    createdAt: now,
+    expiresAt: now + MEMBER_SESSION_TTL_MS
+  });
+  return token;
+}
 
-  return null;
+function revokeMemberSessionToken(token: string) {
+  if (!token) return;
+  activeMemberSessions.delete(token);
+  revokedMemberTokens.add(token);
+  if (revokedMemberTokens.size > 10000) {
+    revokedMemberTokens.clear();
+  }
+}
+
+function clearMemberAuthCookies(res: express.Response) {
+  for (const name of LEGACY_MEMBER_COOKIE_NAMES) {
+    res.clearCookie(name, { path: '/', httpOnly: true, sameSite: 'lax' });
+    res.clearCookie(name, { path: '/', httpOnly: false, sameSite: 'lax' });
+  }
+}
+
+/**
+ * Strictly resolves the active authenticated member ID from the Bearer session token.
+ * Rejects revoked, expired, missing, forged, or header-mismatched requests to prevent cross-account reuse.
+ */
+function resolveUserId(req: express.Request): string | null {
+  const bearerToken = extractBearerToken(req);
+  if (!bearerToken) return null;
+  if (revokedMemberTokens.has(bearerToken)) return null;
+
+  const session = activeMemberSessions.get(bearerToken);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    activeMemberSessions.delete(bearerToken);
+    return null;
+  }
+
+  const headerUserId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+  if (headerUserId && headerUserId !== session.userId) {
+    return null;
+  }
+
+  const user = users[session.userId];
+  if (!user || user.status === 'suspended') {
+    activeMemberSessions.delete(bearerToken);
+    return null;
+  }
+
+  return session.userId;
 }
 
 /**
@@ -2828,11 +2934,18 @@ app.post('/api/auth/register', (req, res) => {
     }
   });
 
+  // Revoke any previous member token attached to this request before issuing a new session
+  const priorToken = extractBearerToken(req);
+  if (priorToken) revokeMemberSessionToken(priorToken);
+  clearMemberAuthCookies(res);
+  applyNoStoreHeaders(res);
+  const newSessionToken = createMemberSessionToken(cleanUserId);
+
   res.json({
     success: true,
     message: 'Account registered successfully! Welcome to MNG MUSIC.',
     user: sanitizeUserForClient(users[cleanUserId]),
-    token: `jwt-${cleanUserId}-${Date.now()}`
+    token: newSessionToken
   });
 });
 
@@ -2968,7 +3081,53 @@ app.post('/api/admin/telegram', requireAdminAuth, (req, res) => {
   });
 });
 
-// POST Auth Login (prioritized exact matching, safe phone normalization, fast lookup, strict password check)
+function normalizeLoginIdentifier(value: string): string {
+  return value
+    .normalize('NFC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function normalizePasswordValue(value: string): string {
+  return value
+    .normalize('NFC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '');
+}
+
+function hasConfiguredPassword(user: any): boolean {
+  const rawStored = user?.password;
+  if (typeof rawStored === 'string') return rawStored.trim().length > 0;
+  if (typeof rawStored === 'number' && Number.isFinite(rawStored)) return true;
+  return false;
+}
+
+function verifyMemberPassword(user: any, rawPassword: string): boolean {
+  const rawStored = user?.password;
+  const storedPassword =
+    typeof rawStored === 'string'
+      ? rawStored
+      : (typeof rawStored === 'number' && Number.isFinite(rawStored) ? String(rawStored) : '');
+
+  if (storedPassword.length === 0) return false;
+
+  const normRaw = normalizePasswordValue(rawPassword);
+  const normStored = normalizePasswordValue(storedPassword);
+  const trimmedRaw = normRaw.trim();
+  const trimmedStored = normStored.trim();
+
+  if (safeEqualStrings(storedPassword, rawPassword)) return true;
+  if ((normRaw !== rawPassword || normStored !== storedPassword) && safeEqualStrings(normStored, normRaw)) {
+    return true;
+  }
+  if (trimmedRaw.length > 0 && trimmedStored.length > 0 && safeEqualStrings(trimmedStored, trimmedRaw)) {
+    return true;
+  }
+  return false;
+}
+
+// POST Auth Login (prioritized exact matching, safe phone/Unicode normalization, fast lookup, strict password check)
 app.post('/api/auth/login', (req, res) => {
   const rawUsername = req.body?.username;
   const rawPassword = req.body?.password;
@@ -2977,7 +3136,7 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(400).json({ error: 'Username/phone and password are required.' });
   }
 
-  const cleanUserQuery = rawUsername.trim().replace(/\s+/g, ' ').toLowerCase();
+  const cleanUserQuery = normalizeLoginIdentifier(rawUsername);
   if (!cleanUserQuery || !rawPassword) {
     return res.status(400).json({ error: 'Username/phone and password are required.' });
   }
@@ -2989,69 +3148,75 @@ app.post('/api/auth/login', (req, res) => {
 
   const allUsers = Object.values(users);
 
-  // Prioritized deterministic candidate lookup:
-  // 1) Exact case-insensitive username
-  // 2) Exact case-insensitive email
-  // 3) Exact phone text or exact phone digits (only when query has >= 6 digits; prevents empty-string collision!)
+  // Collect prioritized unique candidates so a stale/duplicate record cannot shadow a valid account:
+  // 1) Exact case-insensitive normalized username (trimmed, collapsed spaces, zero-width stripped)
+  // 2) Exact case-insensitive normalized email
+  // 3) Exact phone text or exact phone digits (only when query has >= 6 digits; prevents empty-string collision)
   // 4) Country-code-agnostic national phone suffix match (>= 8 digits)
-  let matchedUser: User | undefined;
-  const exactUsername = allUsers.find(
-    u => (u.username || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanUserQuery
-  );
-  if (exactUsername) {
-    matchedUser = exactUsername;
+  const candidates: User[] = [];
+  const seenIds = new Set<string>();
+  const addCandidate = (u: User) => {
+    if (!seenIds.has(u.id)) {
+      seenIds.add(u.id);
+      candidates.push(u);
+    }
+  };
+
+  for (const u of allUsers) {
+    if (normalizeLoginIdentifier(u.username || '') === cleanUserQuery) {
+      addCandidate(u);
+    }
   }
 
-  if (!matchedUser) {
-    matchedUser = allUsers.find(
-      u => (u.email || '').trim().toLowerCase() === cleanUserQuery
-    );
+  for (const u of allUsers) {
+    if (u.email && normalizeLoginIdentifier(u.email) === cleanUserQuery) {
+      addCandidate(u);
+    }
   }
 
-  if (!matchedUser && queryDigits.length >= 6) {
-    matchedUser = allUsers.find(u => {
-      if (!u.phone) return false;
-      const phoneLower = u.phone.trim().toLowerCase();
-      if (phoneLower === cleanUserQuery) return true;
+  if (queryDigits.length >= 6) {
+    for (const u of allUsers) {
+      if (!u.phone) continue;
+      const phoneNorm = normalizeLoginIdentifier(u.phone);
       const userDigits = u.phone.replace(/[^0-9]/g, '');
-      return userDigits.length >= 6 && userDigits === queryDigits;
-    });
+      if (phoneNorm === cleanUserQuery || (userDigits.length >= 6 && userDigits === queryDigits)) {
+        addCandidate(u);
+      }
+    }
   }
 
-  if (!matchedUser && queryNatDigits.length >= 8) {
-    matchedUser = allUsers.find(u => {
-      if (!u.phone) return false;
+  if (queryNatDigits.length >= 8) {
+    for (const u of allUsers) {
+      if (!u.phone) continue;
       const userDigits = u.phone.replace(/[^0-9]/g, '');
-      if (userDigits.length < 8) return false;
+      if (userDigits.length < 8) continue;
       const userNatDigits = userDigits.startsWith('00') && userDigits.length >= 11
         ? userDigits.slice(2)
         : (userDigits.startsWith('0') && userDigits.length >= 10 ? userDigits.slice(1) : userDigits);
-      return (
+      if (
         userNatDigits === queryNatDigits ||
         userDigits.endsWith(queryNatDigits) ||
         queryNatDigits.endsWith(userNatDigits) ||
         (queryDigits.length >= 9 && userDigits.endsWith(queryDigits))
-      );
-    });
+      ) {
+        addCandidate(u);
+      }
+    }
   }
 
-  if (!matchedUser) {
+  if (candidates.length === 0) {
     return res.status(401).json({ error: 'Invalid username or password. Please check your credentials and try again.' });
   }
 
-  const storedPassword = (matchedUser as any).password;
-  if (typeof storedPassword !== 'string' || storedPassword.length === 0) {
-    return res.status(401).json({
-      error: 'Account password is not configured. Please contact support or ask Admin to set your password.'
-    });
-  }
+  const matchedUser = candidates.find(u => verifyMemberPassword(u, rawPassword));
 
-  const trimmedPassword = rawPassword.trim();
-  const isPasswordValid =
-    safeEqualStrings(storedPassword, rawPassword) ||
-    (trimmedPassword !== rawPassword && safeEqualStrings(storedPassword, trimmedPassword));
-
-  if (!isPasswordValid) {
+  if (!matchedUser) {
+    const anyConfigured = candidates.some(u => hasConfiguredPassword(u));
+    if (!anyConfigured) {
+      return res.status(401).json({
+        error: 'Account password is not configured. Please contact support or ask Admin to set your password.'
+      });
+    }
     return res.status(401).json({ error: 'Invalid username or password. Please check your credentials and try again.' });
   }
 
@@ -3062,33 +3227,40 @@ app.post('/api/auth/login', (req, res) => {
   // Fast state refresh (O(N) lookup maps)
   const refreshedUser = recalculateUserState(matchedUser.id) || matchedUser;
 
+  // Always revoke any previous session token attached to the login request so accounts never bleed over
+  const priorToken = extractBearerToken(req);
+  if (priorToken) revokeMemberSessionToken(priorToken);
+  clearMemberAuthCookies(res);
+  applyNoStoreHeaders(res);
+  const sessionToken = createMemberSessionToken(refreshedUser.id);
+
   return res.json({
     success: true,
     message: 'Logged in successfully!',
     user: sanitizeUserForClient(refreshedUser),
-    token: `jwt-${refreshedUser.id}-${Date.now()}`
+    token: sessionToken
+  });
+});
+
+// POST Member Logout (revokes server session token and clears any legacy auth cookies)
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractBearerToken(req);
+  if (token) {
+    revokeMemberSessionToken(token);
+  }
+  clearMemberAuthCookies(res);
+  applyNoStoreHeaders(res);
+  res.setHeader('Clear-Site-Data', '"cookies"');
+  return res.json({
+    success: true,
+    message: 'Signed out successfully.'
   });
 });
 
 // GET Current Member Authenticated Session Validation
 app.get('/api/auth/session', (req, res) => {
-  const headerUserId = req.headers['x-user-id'] as string;
-  const authHeader = req.headers['authorization'] || '';
-  let tokenUserId = '';
-
-  if (authHeader.startsWith('Bearer jwt-')) {
-    const raw = authHeader.slice(7);
-    const lastDash = raw.lastIndexOf('-');
-    if (lastDash > 4) {
-      tokenUserId = raw.substring(4, lastDash);
-    }
-  }
-
-  const candidateId = (headerUserId && users[headerUserId])
-    ? headerUserId
-    : (tokenUserId && users[tokenUserId])
-      ? tokenUserId
-      : null;
+  applyNoStoreHeaders(res);
+  const candidateId = resolveUserId(req);
 
   if (candidateId && users[candidateId]) {
     const user = recalculateUserState(candidateId);
@@ -3099,7 +3271,7 @@ app.get('/api/auth/session', (req, res) => {
     });
   }
 
-  return res.json({
+  return res.status(401).json({
     success: false,
     authenticated: false,
     user: null

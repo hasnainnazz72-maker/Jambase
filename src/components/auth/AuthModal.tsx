@@ -56,6 +56,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode || 'register');
+      setUsername('');
+      setPassword('');
+      setConfirmPassword('');
       setErrorMsg(null);
     }
     if (effectiveLockedCode) {
