@@ -46,6 +46,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const submitInFlightRef = useRef(false);
 
   // Compute locked referral code from props or persistent storage
   const storedLockedRef = (typeof window !== 'undefined' ? localStorage.getItem('jambase_locked_referral') : null) || '';
@@ -144,6 +145,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitInFlightRef.current || loading) return;
     setErrorMsg(null);
 
     if (mode === 'register') {
@@ -176,6 +178,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      submitInFlightRef.current = true;
       setLoading(true);
       try {
         const boundReferralCode = (isCodeLocked && effectiveLockedCode)
@@ -198,6 +201,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMsg(err.message || 'Registration failed');
         generateCaptcha();
       } finally {
+        submitInFlightRef.current = false;
         setLoading(false);
       }
     } else {
@@ -206,6 +210,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      submitInFlightRef.current = true;
       setLoading(true);
       try {
         const res = await api.loginUser({
@@ -215,8 +220,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onSuccess(res.user);
         onClose();
       } catch (err: any) {
-        setErrorMsg(err.message || 'Login failed');
+        setErrorMsg(err.message || 'Invalid username or password. Please check your credentials and try again.');
       } finally {
+        submitInFlightRef.current = false;
         setLoading(false);
       }
     }
@@ -313,7 +319,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <UserIcon size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500" />
               <input
                 type="text"
-                placeholder="e.g. music_member99"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={mode === 'login' ? 'Username, phone, or email' : 'e.g. music_member99'}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-[#121621] border border-white/10 text-white font-medium focus:outline-none focus:border-[#d8b268]"
@@ -374,6 +384,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500" />
               <input
                 type="password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

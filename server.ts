@@ -295,6 +295,31 @@ function generateUniqueId(prefix: string): string {
  */
 const adminSseClients = new Set<express.Response>();
 
+function sanitizeUserForClient<T extends Record<string, any> | null>(u: T): T {
+  if (!u || typeof u !== 'object') return u;
+  const clone: any = { ...u };
+  delete clone.password;
+  delete clone.passwordHint;
+  return clone as T;
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function stripLargeSlipData(data: any): any {
+  if (!data || typeof data !== 'object') return data;
+  if (typeof data.paymentSlipUrl === 'string' && data.paymentSlipUrl.length > 512) {
+    const clone = { ...data };
+    clone.hasPaymentSlip = true;
+    delete clone.paymentSlipUrl;
+    return clone;
+  }
+  return data;
+}
+
 function broadcastAdminActivity(event: {
   type: string;
   title: string;
@@ -304,6 +329,7 @@ function broadcastAdminActivity(event: {
   targetId?: string;
   data?: any;
 }) {
+  const compactData = stripLargeSlipData(event.data);
   const logEntry: AuditLogEntry = {
     id: generateUniqueId('AUD'),
     timestamp: new Date().toISOString(),
@@ -312,7 +338,7 @@ function broadcastAdminActivity(event: {
     targetType: event.targetType || 'system',
     targetId: event.targetId || '',
     details: `${event.title} - ${event.description}`,
-    metadata: event.data
+    metadata: compactData
   };
 
   auditLogs.unshift(logEntry);
@@ -320,9 +346,10 @@ function broadcastAdminActivity(event: {
     auditLogs.pop();
   }
 
-  // Push SSE event to all connected admin portals immediately
+  // Push lightweight SSE event to all connected admin portals immediately
   const payload = JSON.stringify({
     ...event,
+    data: compactData,
     logEntry,
     timestamp: logEntry.timestamp
   });
@@ -892,6 +919,49 @@ function resolveUserId(req: express.Request): string | null {
 function getReferralsForUser(user: User): ReferralMember[] {
   const result: ReferralMember[] = [];
   const seenKeys = new Set<string>();
+  const allUsersList = Object.values(users);
+
+  // Pre-build O(1) lookup maps to eliminate O(N^2) scans during login/finance/profile calls
+  const usersByLowerUsername = new Map<string, User>();
+  const userIdByRefCode = new Map<string, string>();
+  for (const u of allUsersList) {
+    const uname = (u.username || '').trim().toLowerCase();
+    if (uname && !usersByLowerUsername.has(uname)) {
+      usersByLowerUsername.set(uname, u);
+    }
+    const rCode = (u.referralCode || '').trim().toUpperCase();
+    if (rCode && !userIdByRefCode.has(rCode)) {
+      userIdByRefCode.set(rCode, u.id);
+    }
+  }
+
+  const directRefOwnerByUsername = new Map<string, string>();
+  for (const r of referrals) {
+    if (r.level === 1 && r.username) {
+      const uname = r.username.trim().toLowerCase();
+      const cand = r.uplineId && users[r.uplineId] ? r.uplineId : (r.userId && users[r.userId] ? r.userId : '');
+      if (cand && !directRefOwnerByUsername.has(uname)) {
+        directRefOwnerByUsername.set(uname, cand);
+      }
+    }
+  }
+
+  const resolveDirectFast = (memberId: string): string | null => {
+    const member = users[memberId];
+    if (!member) return null;
+    if (member.inviterId && member.inviterId !== memberId && users[member.inviterId]) {
+      return member.inviterId;
+    }
+    if (member.referredBy && member.referredBy.trim()) {
+      const invId = userIdByRefCode.get(member.referredBy.trim().toUpperCase());
+      if (invId && invId !== memberId) return invId;
+    }
+    const refOwner = directRefOwnerByUsername.get((member.username || '').trim().toLowerCase());
+    if (refOwner && refOwner !== memberId && users[refOwner]) {
+      return refOwner;
+    }
+    return null;
+  };
 
   const makePhoneKey = (phone?: string) => (phone || '').replace(/[\s()+-]/g, '');
 
@@ -914,10 +984,10 @@ function getReferralsForUser(user: User): ReferralMember[] {
     );
     if (!isOwner) continue;
 
-    const matchUser = Object.values(users).find(
-      u => u.id !== user.id && u.username.toLowerCase() === r.username.toLowerCase()
-    );
-    const unameKey = `u:${r.username.trim().toLowerCase()}`;
+    const rUnameLower = (r.username || '').trim().toLowerCase();
+    const candidateUser = usersByLowerUsername.get(rUnameLower);
+    const matchUser = candidateUser && candidateUser.id !== user.id ? candidateUser : undefined;
+    const unameKey = `u:${rUnameLower}`;
     const uidKey = matchUser ? `id:${matchUser.id}` : `ref:${r.id}`;
     const phoneKey = matchUser?.phone ? `p:${makePhoneKey(matchUser.phone)}` : '';
 
@@ -946,21 +1016,32 @@ function getReferralsForUser(user: User): ReferralMember[] {
     if (phoneKey) seenKeys.add(phoneKey);
   }
 
-  // 2. Also inspect registered accounts connected via 3-tier referral hierarchy
-  for (const regUser of Object.values(users)) {
+  // 2. Also inspect registered accounts connected via 3-tier referral hierarchy (O(1) upline hops)
+  for (const regUser of allUsersList) {
     if (regUser.id === user.id) continue;
-    const unameKey = `u:${regUser.username.trim().toLowerCase()}`;
+    const unameKey = `u:${(regUser.username || '').trim().toLowerCase()}`;
     const uidKey = `id:${regUser.id}`;
     const phoneKey = regUser.phone ? `p:${makePhoneKey(regUser.phone)}` : '';
     if (seenKeys.has(unameKey) || seenKeys.has(uidKey) || (phoneKey && seenKeys.has(phoneKey))) continue;
 
-    const uplines = resolveThreeLevelUplines(regUser.id);
-    const matchedLevel = uplines.find(u => u.uplineId === user.id);
+    let matchedTier: 1 | 2 | 3 | null = null;
+    const visited = new Set<string>([regUser.id]);
+    let curId = regUser.id;
+    for (const cfg of TASK_COMMISSION_TIERS) {
+      const upId = resolveDirectFast(curId);
+      if (!upId || visited.has(upId) || !users[upId]) break;
+      if (upId === user.id) {
+        matchedTier = cfg.tier;
+        break;
+      }
+      visited.add(upId);
+      curId = upId;
+    }
 
-    if (matchedLevel) {
+    if (matchedTier) {
       const qual = computeQualification(regUser);
       const minEtbDep = currencyConfig.etbMinDeposit || 2000;
-      const prefix = matchedLevel.tier === 1 ? 'ref' : `ref-lvl${matchedLevel.tier}`;
+      const prefix = matchedTier === 1 ? 'ref' : `ref-lvl${matchedTier}`;
       const newRef: ReferralMember & { activeCurrency?: string } = {
         id: `${prefix}-${regUser.id}`,
         userId: user.id,
@@ -974,7 +1055,7 @@ function getReferralsForUser(user: User): ReferralMember[] {
         balance: qual.displayBalance,
         isValid: qual.etbQualified,
         disqualifiedReason: qual.etbQualified ? undefined : `Pending initial ETB recharge (${minEtbDep.toLocaleString()}+ ETB)`,
-        level: matchedLevel.tier,
+        level: matchedTier,
         activeCurrency: 'ETB'
       };
       result.push(newRef);
@@ -1192,7 +1273,7 @@ app.get('/api/user', (req, res) => {
   }
   const user = recalculateUserState(targetId);
   if (!user) return res.status(404).json({ error: 'User not found' });
-  res.json(user);
+  res.json(sanitizeUserForClient(user));
 });
 
 // Batched public bootstrap endpoint: cuts 6 startup HTTP requests down to 1
@@ -1911,10 +1992,12 @@ app.get('/api/finance', (req, res) => {
 
   const userTx = transactions.filter(t => t.userId === targetId && t.currency === 'ETB');
   const userWd = withdrawals.filter(w => w.userId === targetId && w.currency === 'ETB' && w.payoutMethod !== 'CRYPTO');
-  const userDep = deposits.filter(d => d.userId === targetId && d.currency === 'ETB');
+  const userDep = deposits
+    .filter(d => d.userId === targetId && d.currency === 'ETB')
+    .map(d => stripLargeSlipData(d));
 
   res.json({
-    user,
+    user: sanitizeUserForClient(user),
     currencyConfig: { ...currencyConfig, etbCryptoWithdrawEnabled: false },
     cbeBankInfo: getPublicBankConfig(currencyConfig.etbMinDeposit || 2000),
     telebirrInfo: getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000),
@@ -1954,8 +2037,13 @@ app.post(['/api/upload', '/api/finance/upload', '/api/upload/payment-slip'], (re
   }
 });
 
+// Synchronous in-flight locks to strictly prevent duplicate concurrent submissions
+const submittingDepositUsers = new Set<string>();
+const submittingDepositRefs = new Set<string>();
+const submittingWithdrawUsers = new Set<string>();
+
 // POST Create ETB Deposit Request (Strictly Pending until Admin Manual Approval)
-// Commercial Bank of Ethiopia (CBE) only — USDT/TRC20/BEP20 removed
+// Commercial Bank of Ethiopia (CBE) & Telebirr — USDT/TRC20/BEP20 removed
 app.post('/api/finance/deposit', (req, res) => {
   const {
     amount,
@@ -1965,12 +2053,16 @@ app.post('/api/finance/deposit', (req, res) => {
     txHash,
     paymentSlipUrl,
     depositDate
-  } = req.body;
+  } = req.body || {};
 
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = users[targetId];
   if (!user) return res.status(404).json({ error: 'User not found' });
+
+  if (submittingDepositUsers.has(targetId)) {
+    return res.status(409).json({ error: 'Your deposit request is already being processed. Please wait a moment.' });
+  }
 
   const requestedCurrency = String(currency || 'ETB').toUpperCase();
   const requestedNetwork = String(network || '').toUpperCase();
@@ -1985,29 +2077,36 @@ app.post('/api/finance/deposit', (req, res) => {
     });
   }
 
-  const requestedBankName = String(req.body.bankName || '').toUpperCase();
+  const requestedBankName = String(req.body?.bankName || '').toUpperCase();
   const isTelebirrDeposit = requestedNetwork.includes('TELEBIRR') || requestedBankName.includes('TELEBIRR');
   const depAmount = parseFloat(amount);
-  const cleanSlip = (paymentSlipUrl || '').trim();
+  const cleanSlip = typeof paymentSlipUrl === 'string' ? paymentSlipUrl.trim() : '';
   const activeBankInfo = isTelebirrDeposit
     ? getPublicTelebirrConfig(currencyConfig.etbMinDeposit || 2000)
     : getPublicBankConfig(currencyConfig.etbMinDeposit || 2000);
   const activeNetworkLabel = isTelebirrDeposit ? 'Telebirr' : 'CBE Bank Transfer';
   const minEtbDep = currencyConfig.etbMinDeposit || activeBankInfo.minDeposit || 2000;
-  if (isNaN(depAmount) || depAmount < minEtbDep) {
+  if (!Number.isFinite(depAmount) || depAmount < minEtbDep) {
     return res.status(400).json({
       error: `Minimum ETB deposit amount is ${minEtbDep.toLocaleString()} ETB (ETB VIP 1 minimum).`
     });
   }
 
-  const cleanRef = (referenceNumber || txHash || '').trim();
+  const cleanRef = String(referenceNumber || txHash || '').trim();
   if (!cleanRef) {
     return res.status(400).json({ error: `${activeBankInfo.bankName} Transaction / Reference ID is required.` });
   }
+  const refKey = cleanRef.toLowerCase();
+
+  if (submittingDepositRefs.has(refKey)) {
+    return res.status(409).json({
+      error: `Bank Reference ID "${cleanRef}" is already being submitted. Duplicate submissions are not permitted.`
+    });
+  }
 
   const duplicateTx = deposits.find(d =>
-    (d.referenceNumber && d.referenceNumber.toLowerCase() === cleanRef.toLowerCase()) ||
-    (d.txHash && d.txHash.toLowerCase() === cleanRef.toLowerCase())
+    (d.referenceNumber && d.referenceNumber.toLowerCase() === refKey) ||
+    (d.txHash && d.txHash.toLowerCase() === refKey)
   );
   if (duplicateTx) {
     return res.status(400).json({
@@ -2019,72 +2118,86 @@ app.post('/api/finance/deposit', (req, res) => {
     return res.status(400).json({ error: 'Payment screenshot / receipt slip is required.' });
   }
 
-  const cleanDate = (depositDate || '').trim() || new Date().toISOString().slice(0, 10);
-  const depositId = generateUniqueId('DEP-ETB');
-  const prevEtbBal = user.etbBalance || 0;
+  submittingDepositUsers.add(targetId);
+  submittingDepositRefs.add(refKey);
 
-  const newDeposit: DepositRequest = {
-    id: depositId,
-    userId: user.id,
-    username: user.username,
-    userEmail: user.email,
-    userPhone: user.phone,
-    userBalanceAtRequest: prevEtbBal,
-    currentUserBalance: prevEtbBal,
-    amount: depAmount,
-    currency: 'ETB',
-    network: activeNetworkLabel,
-    bankName: activeBankInfo.bankName,
-    accountHolder: activeBankInfo.accountHolder,
-    accountNumber: activeBankInfo.accountNumber,
-    referenceNumber: cleanRef,
-    depositDate: cleanDate,
-    paymentSlipUrl: cleanSlip,
-    txHash: cleanRef,
-    txUid: cleanRef,
-    status: 'Pending',
-    createdAt: new Date().toISOString()
-  };
+  try {
+    const cleanDate = String(depositDate || '').trim() || new Date().toISOString().slice(0, 10);
+    const depositId = generateUniqueId('DEP-ETB');
+    const prevEtbBal = user.etbBalance || 0;
+    const nowIso = new Date().toISOString();
 
-  deposits.unshift(newDeposit);
+    const newDeposit: DepositRequest = {
+      id: depositId,
+      userId: user.id,
+      username: user.username,
+      userEmail: user.email,
+      userPhone: user.phone,
+      userBalanceAtRequest: prevEtbBal,
+      currentUserBalance: prevEtbBal,
+      amount: depAmount,
+      currency: 'ETB',
+      network: activeNetworkLabel,
+      bankName: activeBankInfo.bankName,
+      accountHolder: activeBankInfo.accountHolder,
+      accountNumber: activeBankInfo.accountNumber,
+      referenceNumber: cleanRef,
+      depositDate: cleanDate,
+      paymentSlipUrl: cleanSlip,
+      txHash: cleanRef,
+      txUid: cleanRef,
+      status: 'Pending',
+      createdAt: nowIso
+    };
 
-  const txnId = generateUniqueId('TXN-DEP-ETB');
-  transactions.unshift({
-    id: txnId,
-    userId: user.id,
-    type: 'deposit',
-    category: 'deposit',
-    amount: depAmount,
-    currency: 'ETB',
-    network: activeNetworkLabel,
-    previousBalance: prevEtbBal,
-    newBalance: prevEtbBal,
-    status: 'pending',
-    title: `${activeBankInfo.bankName} ETB Deposit Request`,
-    description: `Deposit request of ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
-    txHash: cleanRef,
-    createdAt: new Date().toISOString()
-  });
+    deposits.unshift(newDeposit);
 
-  recalculateUserState(user.id);
-  persistDb(`ETB Deposit Request Submitted (Pending Admin Approval): ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} by ${user.username}`);
+    const txnId = generateUniqueId('TXN-DEP-ETB');
+    transactions.unshift({
+      id: txnId,
+      userId: user.id,
+      type: 'deposit',
+      category: 'deposit',
+      amount: depAmount,
+      currency: 'ETB',
+      network: activeNetworkLabel,
+      previousBalance: prevEtbBal,
+      newBalance: prevEtbBal,
+      status: 'pending',
+      title: `${activeBankInfo.bankName} ETB Deposit Request`,
+      description: `Deposit request of ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
+      txHash: cleanRef,
+      createdAt: nowIso
+    });
 
-  broadcastAdminActivity({
-    type: 'RECHARGE_SUBMITTED',
-    title: `New ETB ${isTelebirrDeposit ? 'Telebirr' : 'CBE'} Deposit Request`,
-    description: `Member ${user.username} submitted ETB deposit #${depositId} for ${depAmount.toLocaleString()} ETB (${activeBankInfo.bankName} Ref: ${cleanRef})`,
-    performedBy: `member:${user.username}`,
-    targetType: 'deposit',
-    targetId: depositId,
-    data: newDeposit
-  });
+    recalculateUserState(user.id);
+    persistDb(`ETB Deposit Request Submitted (Pending Admin Approval): ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} by ${user.username}`);
 
-  return res.json({
-    success: true,
-    message: `ETB deposit request of ${depAmount.toLocaleString()} ETB submitted successfully! Status is Pending manual Admin verification.`,
-    deposit: newDeposit,
-    user
-  });
+    const lightweightDeposit = stripLargeSlipData(newDeposit);
+
+    broadcastAdminActivity({
+      type: 'RECHARGE_SUBMITTED',
+      title: `New ETB ${isTelebirrDeposit ? 'Telebirr' : 'CBE'} Deposit Request`,
+      description: `Member ${user.username} submitted ETB deposit #${depositId} for ${depAmount.toLocaleString()} ETB (${activeBankInfo.bankName} Ref: ${cleanRef})`,
+      performedBy: `member:${user.username}`,
+      targetType: 'deposit',
+      targetId: depositId,
+      data: lightweightDeposit
+    });
+
+    return res.json({
+      success: true,
+      message: `ETB deposit request of ${depAmount.toLocaleString()} ETB submitted successfully! Status is Pending manual Admin verification.`,
+      deposit: lightweightDeposit,
+      user: sanitizeUserForClient(user)
+    });
+  } catch (err: any) {
+    console.error('[Deposit] Error saving deposit request:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to save deposit request. Please try again.' });
+  } finally {
+    submittingDepositUsers.delete(targetId);
+    submittingDepositRefs.delete(refKey);
+  }
 });
 
 // POST Create ETB Withdrawal Request (Ethiopian Local Bank only — USDT/TRC20/BEP20/CRYPTO removed)
@@ -2097,12 +2210,16 @@ app.post('/api/finance/withdraw', (req, res) => {
     bankName,
     accountHolder,
     accountNumber
-  } = req.body;
+  } = req.body || {};
 
   const targetId = resolveUserId(req);
   if (!targetId || !users[targetId]) return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
   const user = users[targetId];
   if (!user) return res.status(404).json({ error: 'User not found' });
+
+  if (submittingWithdrawUsers.has(targetId)) {
+    return res.status(409).json({ error: 'Your withdrawal request is already being processed. Please wait a moment.' });
+  }
 
   const requestedCurrency = String(currency || 'ETB').toUpperCase();
   const requestedMethod = String(payoutMethod || 'BANK').toUpperCase();
@@ -2121,105 +2238,115 @@ app.post('/api/finance/withdraw', (req, res) => {
 
   const wdAmount = parseFloat(amount);
   const minEtbWd = currencyConfig.etbMinWithdrawal || 500;
-  if (isNaN(wdAmount) || wdAmount < minEtbWd) {
+  if (!Number.isFinite(wdAmount) || wdAmount < minEtbWd) {
     return res.status(400).json({ error: `Minimum ETB withdrawal amount is ${minEtbWd.toLocaleString()} ETB` });
   }
 
-  const availableEtb = typeof user.etbBalance === 'number' ? user.etbBalance : 0;
-  if (availableEtb < wdAmount) {
-    return res.status(400).json({
-      error: `Insufficient ETB available balance (${availableEtb.toLocaleString()} ETB). Cannot withdraw ${wdAmount.toLocaleString()} ETB.`
-    });
-  }
-
-  const pendingEtbWd = withdrawals.find(w => w.userId === user.id && w.currency === 'ETB' && w.status === 'Pending');
-  if (pendingEtbWd) {
-    return res.status(400).json({
-      error: `You already have a pending ETB withdrawal request (#${pendingEtbWd.id} for ${pendingEtbWd.amount.toLocaleString()} ETB). Please await Admin review before submitting another ETB request.`
-    });
-  }
-
-  const feeRate = currencyConfig.etbWithdrawalFeeRate ?? 0.05;
-  const fee = Number((wdAmount * feeRate).toFixed(2));
-  const netAmount = Number((wdAmount - fee).toFixed(2));
-
-  const wdBankName = (bankName || '').trim();
-  const wdAccountHolder = (accountHolder || '').trim();
-  const wdAccountNumber = (accountNumber || '').trim();
+  const wdBankName = String(bankName || '').trim();
+  const wdAccountHolder = String(accountHolder || '').trim();
+  const wdAccountNumber = String(accountNumber || '').trim();
   if (!wdBankName || !wdAccountHolder || !wdAccountNumber) {
     return res.status(400).json({ error: 'Ethiopian Bank name, account holder name, and bank account number are required.' });
   }
 
-  const previousEtb = availableEtb;
-  user.etbBalance = Number((availableEtb - wdAmount).toFixed(2));
-  user.etbFrozenBalance = Number(((user.etbFrozenBalance || 0) + wdAmount).toFixed(2));
-  user.etbTotalAssets = Number((user.etbBalance + user.etbFrozenBalance).toFixed(2));
+  submittingWithdrawUsers.add(targetId);
 
-  const txId = generateUniqueId('WD-ETB');
-  const newWd: WithdrawalRequest = {
-    id: txId,
-    userId: user.id,
-    username: user.username,
-    userEmail: user.email || `${user.username.toLowerCase()}@member.mngmusic.vip`,
-    userPhone: user.phone || '',
-    userBalanceAtRequest: previousEtb,
-    currentUserBalance: user.etbBalance,
-    amount: wdAmount,
-    currency: 'ETB',
-    fee,
-    netAmount,
-    payoutMethod: 'BANK',
-    bankName: wdBankName,
-    accountHolder: wdAccountHolder,
-    accountNumber: wdAccountNumber,
-    network: 'ETB Bank',
-    status: 'Pending',
-    createdAt: new Date().toISOString(),
-    txId: `${txId}-ETB`
-  };
+  try {
+    const availableEtb = typeof user.etbBalance === 'number' ? user.etbBalance : 0;
+    if (availableEtb < wdAmount) {
+      return res.status(400).json({
+        error: `Insufficient ETB available balance (${availableEtb.toLocaleString()} ETB). Cannot withdraw ${wdAmount.toLocaleString()} ETB.`
+      });
+    }
 
-  withdrawals.unshift(newWd);
+    const pendingEtbWd = withdrawals.find(w => w.userId === user.id && w.currency === 'ETB' && w.status === 'Pending');
+    if (pendingEtbWd) {
+      return res.status(400).json({
+        error: `You already have a pending ETB withdrawal request (#${pendingEtbWd.id} for ${pendingEtbWd.amount.toLocaleString()} ETB). Please await Admin review before submitting another ETB request.`
+      });
+    }
 
-  const txnId = generateUniqueId('TXN-WD-ETB');
-  const feePct = (feeRate * 100).toFixed(1).replace(/\.0$/, '');
-  const payoutSummary = `Net: ${netAmount.toLocaleString()} ETB (${feePct}% Fee: ${fee.toLocaleString()} ETB) to ${wdBankName} (${wdAccountNumber} - ${wdAccountHolder})`;
+    const feeRate = currencyConfig.etbWithdrawalFeeRate ?? 0.05;
+    const fee = Number((wdAmount * feeRate).toFixed(2));
+    const netAmount = Number((wdAmount - fee).toFixed(2));
 
-  transactions.unshift({
-    id: txnId,
-    userId: user.id,
-    type: 'withdrawal',
-    category: 'withdrawal',
-    amount: wdAmount,
-    currency: 'ETB',
-    fee,
-    network: 'ETB Bank',
-    previousBalance: previousEtb,
-    newBalance: user.etbBalance,
-    status: 'pending',
-    title: `Ethiopian Bank Withdrawal (${wdBankName})`,
-    description: `${payoutSummary}. Reserved in ETB frozen balance pending Admin review.`,
-    createdAt: new Date().toISOString()
-  });
+    const previousEtb = availableEtb;
+    const nowIso = new Date().toISOString();
+    user.etbBalance = Number((availableEtb - wdAmount).toFixed(2));
+    user.etbFrozenBalance = Number(((user.etbFrozenBalance || 0) + wdAmount).toFixed(2));
+    user.etbTotalAssets = Number((user.etbBalance + user.etbFrozenBalance).toFixed(2));
 
-  recalculateUserState(user.id);
-  persistDb(`ETB Withdrawal Requested (Pending Admin Approval): ${wdAmount.toLocaleString()} ETB by ${user.username}`);
+    const txId = generateUniqueId('WD-ETB');
+    const newWd: WithdrawalRequest = {
+      id: txId,
+      userId: user.id,
+      username: user.username,
+      userEmail: user.email || `${user.username.toLowerCase()}@member.mngmusic.vip`,
+      userPhone: user.phone || '',
+      userBalanceAtRequest: previousEtb,
+      currentUserBalance: user.etbBalance,
+      amount: wdAmount,
+      currency: 'ETB',
+      fee,
+      netAmount,
+      payoutMethod: 'BANK',
+      bankName: wdBankName,
+      accountHolder: wdAccountHolder,
+      accountNumber: wdAccountNumber,
+      network: 'ETB Bank',
+      status: 'Pending',
+      createdAt: nowIso,
+      txId: `${txId}-ETB`
+    };
 
-  broadcastAdminActivity({
-    type: 'WITHDRAWAL_REQUESTED',
-    title: 'New ETB Withdrawal Request',
-    description: `Member ${user.username} requested ETB withdrawal #${txId} for ${wdAmount.toLocaleString()} ETB (${wdBankName})`,
-    performedBy: `member:${user.username}`,
-    targetType: 'withdrawal',
-    targetId: txId,
-    data: newWd
-  });
+    withdrawals.unshift(newWd);
 
-  return res.json({
-    success: true,
-    message: `ETB withdrawal request for ${wdAmount.toLocaleString()} ETB submitted successfully. Reserved in ETB frozen balance pending Admin review.`,
-    withdrawal: newWd,
-    user
-  });
+    const txnId = generateUniqueId('TXN-WD-ETB');
+    const feePct = (feeRate * 100).toFixed(1).replace(/\.0$/, '');
+    const payoutSummary = `Net: ${netAmount.toLocaleString()} ETB (${feePct}% Fee: ${fee.toLocaleString()} ETB) to ${wdBankName} (${wdAccountNumber} - ${wdAccountHolder})`;
+
+    transactions.unshift({
+      id: txnId,
+      userId: user.id,
+      type: 'withdrawal',
+      category: 'withdrawal',
+      amount: wdAmount,
+      currency: 'ETB',
+      fee,
+      network: 'ETB Bank',
+      previousBalance: previousEtb,
+      newBalance: user.etbBalance,
+      status: 'pending',
+      title: `Ethiopian Bank Withdrawal (${wdBankName})`,
+      description: `${payoutSummary}. Reserved in ETB frozen balance pending Admin review.`,
+      createdAt: nowIso
+    });
+
+    recalculateUserState(user.id);
+    persistDb(`ETB Withdrawal Requested (Pending Admin Approval): ${wdAmount.toLocaleString()} ETB by ${user.username}`);
+
+    broadcastAdminActivity({
+      type: 'WITHDRAWAL_REQUESTED',
+      title: 'New ETB Withdrawal Request',
+      description: `Member ${user.username} requested ETB withdrawal #${txId} for ${wdAmount.toLocaleString()} ETB (${wdBankName})`,
+      performedBy: `member:${user.username}`,
+      targetType: 'withdrawal',
+      targetId: txId,
+      data: newWd
+    });
+
+    return res.json({
+      success: true,
+      message: `ETB withdrawal request for ${wdAmount.toLocaleString()} ETB submitted successfully. Reserved in ETB frozen balance pending Admin review.`,
+      withdrawal: newWd,
+      user: sanitizeUserForClient(user)
+    });
+  } catch (err: any) {
+    console.error('[Withdrawal] Error saving withdrawal request:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to save withdrawal request. Please try again.' });
+  } finally {
+    submittingWithdrawUsers.delete(targetId);
+  }
 });
 
 // GET Team & Referrals (ETB Task Commission tiers: Level A 16% / Level B 8% / Level C 4%)
@@ -2704,7 +2831,7 @@ app.post('/api/auth/register', (req, res) => {
   res.json({
     success: true,
     message: 'Account registered successfully! Welcome to MNG MUSIC.',
-    user: users[cleanUserId],
+    user: sanitizeUserForClient(users[cleanUserId]),
     token: `jwt-${cleanUserId}-${Date.now()}`
   });
 });
@@ -2841,39 +2968,104 @@ app.post('/api/admin/telegram', requireAdminAuth, (req, res) => {
   });
 });
 
-// POST Auth Login
+// POST Auth Login (prioritized exact matching, safe phone normalization, fast lookup, strict password check)
 app.post('/api/auth/login', (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Username/phone and password are required' });
+  const rawUsername = req.body?.username;
+  const rawPassword = req.body?.password;
+
+  if (typeof rawUsername !== 'string' || typeof rawPassword !== 'string') {
+    return res.status(400).json({ error: 'Username/phone and password are required.' });
   }
 
-  const cleanUserQuery = username.trim().toLowerCase();
+  const cleanUserQuery = rawUsername.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!cleanUserQuery || !rawPassword) {
+    return res.status(400).json({ error: 'Username/phone and password are required.' });
+  }
+
+  const queryDigits = cleanUserQuery.replace(/[^0-9]/g, '');
+  const queryNatDigits = queryDigits.startsWith('00') && queryDigits.length >= 11
+    ? queryDigits.slice(2)
+    : (queryDigits.startsWith('0') && queryDigits.length >= 10 ? queryDigits.slice(1) : queryDigits);
+
   const allUsers = Object.values(users);
-  
-  // Find matching user by username, phone or email
-  const matchedUser = allUsers.find(u => 
-    u.username.toLowerCase() === cleanUserQuery ||
-    (u.phone && (u.phone.toLowerCase() === cleanUserQuery || u.phone.replace(/[^0-9]/g, '') === cleanUserQuery.replace(/[^0-9]/g, ''))) ||
-    (u.email && u.email.toLowerCase() === cleanUserQuery)
+
+  // Prioritized deterministic candidate lookup:
+  // 1) Exact case-insensitive username
+  // 2) Exact case-insensitive email
+  // 3) Exact phone text or exact phone digits (only when query has >= 6 digits; prevents empty-string collision!)
+  // 4) Country-code-agnostic national phone suffix match (>= 8 digits)
+  let matchedUser: User | undefined;
+  const exactUsername = allUsers.find(
+    u => (u.username || '').trim().replace(/\s+/g, ' ').toLowerCase() === cleanUserQuery
   );
+  if (exactUsername) {
+    matchedUser = exactUsername;
+  }
 
   if (!matchedUser) {
-    return res.status(401).json({ error: 'Invalid username or password' });
+    matchedUser = allUsers.find(
+      u => (u.email || '').trim().toLowerCase() === cleanUserQuery
+    );
   }
 
-  // If password exists, check it
-  if ((matchedUser as any).password && (matchedUser as any).password !== password.trim()) {
-    return res.status(401).json({ error: 'Invalid username or password' });
+  if (!matchedUser && queryDigits.length >= 6) {
+    matchedUser = allUsers.find(u => {
+      if (!u.phone) return false;
+      const phoneLower = u.phone.trim().toLowerCase();
+      if (phoneLower === cleanUserQuery) return true;
+      const userDigits = u.phone.replace(/[^0-9]/g, '');
+      return userDigits.length >= 6 && userDigits === queryDigits;
+    });
   }
 
-  // Recalculate user state
+  if (!matchedUser && queryNatDigits.length >= 8) {
+    matchedUser = allUsers.find(u => {
+      if (!u.phone) return false;
+      const userDigits = u.phone.replace(/[^0-9]/g, '');
+      if (userDigits.length < 8) return false;
+      const userNatDigits = userDigits.startsWith('00') && userDigits.length >= 11
+        ? userDigits.slice(2)
+        : (userDigits.startsWith('0') && userDigits.length >= 10 ? userDigits.slice(1) : userDigits);
+      return (
+        userNatDigits === queryNatDigits ||
+        userDigits.endsWith(queryNatDigits) ||
+        queryNatDigits.endsWith(userNatDigits) ||
+        (queryDigits.length >= 9 && userDigits.endsWith(queryDigits))
+      );
+    });
+  }
+
+  if (!matchedUser) {
+    return res.status(401).json({ error: 'Invalid username or password. Please check your credentials and try again.' });
+  }
+
+  const storedPassword = (matchedUser as any).password;
+  if (typeof storedPassword !== 'string' || storedPassword.length === 0) {
+    return res.status(401).json({
+      error: 'Account password is not configured. Please contact support or ask Admin to set your password.'
+    });
+  }
+
+  const trimmedPassword = rawPassword.trim();
+  const isPasswordValid =
+    safeEqualStrings(storedPassword, rawPassword) ||
+    (trimmedPassword !== rawPassword && safeEqualStrings(storedPassword, trimmedPassword));
+
+  if (!isPasswordValid) {
+    return res.status(401).json({ error: 'Invalid username or password. Please check your credentials and try again.' });
+  }
+
+  if (matchedUser.status === 'suspended') {
+    return res.status(403).json({ error: 'This account is currently suspended. Please contact support.' });
+  }
+
+  // Fast state refresh (O(N) lookup maps)
   const refreshedUser = recalculateUserState(matchedUser.id) || matchedUser;
 
-  res.json({
+  return res.json({
     success: true,
     message: 'Logged in successfully!',
-    user: refreshedUser,
+    user: sanitizeUserForClient(refreshedUser),
     token: `jwt-${refreshedUser.id}-${Date.now()}`
   });
 });
@@ -2903,7 +3095,7 @@ app.get('/api/auth/session', (req, res) => {
     return res.json({
       success: true,
       authenticated: true,
-      user
+      user: sanitizeUserForClient(user)
     });
   }
 

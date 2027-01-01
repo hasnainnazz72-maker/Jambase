@@ -266,7 +266,7 @@ export const getMemberUserId = () => {
 export const setMemberSession = (user: User, token?: string) => {
   if (!user || !user.id) return;
   setMemberUserId(user.id);
-  const finalToken = token || `jwt-${user.id}-${Date.now()}`;
+  const finalToken = token || getMemberToken() || `jwt-${user.id}-${Date.now()}`;
   setMemberToken(finalToken);
 
   if (typeof window !== 'undefined') {
@@ -344,6 +344,21 @@ const getAdminHeaders = (extra: Record<string, string> = {}) => {
   }
   return headers;
 };
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out. Please check your internet connection and try again.');
+    }
+    throw new Error(err?.message || 'Network error. Please check your internet connection and try again.');
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 async function safeJson<T = any>(res: Response, defaultErrMsg = 'Request failed'): Promise<T> {
   const text = await res.text();
@@ -686,11 +701,11 @@ export const api = {
         paymentSlipUrl: txHashOrSlip || ''
       };
     }
-    const res = await fetch('/api/finance/deposit', {
+    const res = await fetchWithTimeout('/api/finance/deposit', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
-    });
+    }, 25000);
     return await safeJson(res, 'Deposit failed');
   },
 
@@ -727,14 +742,12 @@ export const api = {
         accountNumber: walletOrBank || ''
       };
     }
-    const res = await fetch('/api/finance/withdraw', {
+    const res = await fetchWithTimeout('/api/finance/withdraw', {
       method: 'POST',
       headers: getUserHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Withdrawal failed');
-    return data;
+    }, 20000);
+    return await safeJson(res, 'Withdrawal failed');
   },
 
   async getTeam(): Promise<TeamResponse> {
@@ -962,13 +975,12 @@ export const api = {
   },
 
   async registerUser(regData: { username: string; countryCode: string; phone: string; password: string; referralCode?: string; preferredCurrency?: CurrencyCode }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
-    const res = await fetch('/api/auth/register', {
+    const res = await fetchWithTimeout('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(regData)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Registration failed');
+    }, 20000);
+    const data = await safeJson(res, 'Registration failed');
     if (data.user?.id) {
       setMemberSession(data.user, data.token);
     }
@@ -976,13 +988,12 @@ export const api = {
   },
 
   async loginUser(loginData: { username: string; password: string }): Promise<{ success: boolean; message: string; user: User; token?: string }> {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetchWithTimeout('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(loginData)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Login failed');
+    }, 15000);
+    const data = await safeJson(res, 'Invalid username or password. Please check your credentials and try again.');
     if (data.user?.id) {
       setMemberSession(data.user, data.token);
     }

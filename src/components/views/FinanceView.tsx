@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -11,7 +11,8 @@ import {
   UploadCloud,
   Info,
   Landmark,
-  Calendar
+  Calendar,
+  Loader2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { FinanceResponse, api } from '../../services/api';
@@ -50,8 +51,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [etbReferenceNumber, setEtbReferenceNumber] = useState<string>('');
   const [paymentSlipUrl, setPaymentSlipUrl] = useState<string>('');
   const [slipFileName, setSlipFileName] = useState<string>('');
+  const [slipProcessing, setSlipProcessing] = useState(false);
   const [depositLoading, setDepositLoading] = useState(false);
   const [depositMsg, setDepositMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const depositInFlightRef = useRef(false);
 
   // ETB Local Bank Withdrawal state
   const [etbWithdrawAmount, setEtbWithdrawAmount] = useState<string>('1000');
@@ -61,6 +64,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [etbAccountNumber, setEtbAccountNumber] = useState<string>('');
   const [withdrawLoading, setWithdrawLoading] = useState(false);
   const [withdrawMsg, setWithdrawMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const withdrawInFlightRef = useRef(false);
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -94,18 +98,26 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
 
     setSlipFileName(file.name);
+    setSlipProcessing(true);
     setDepositMsg(null);
 
     const reader = new FileReader();
+    reader.onerror = () => {
+      setSlipProcessing(false);
+      setDepositMsg({ text: 'Failed to read receipt image. Please try another photo.', isError: true });
+    };
     reader.onload = (event) => {
       const rawResult = event.target?.result as string;
-      if (!rawResult) return;
+      if (!rawResult) {
+        setSlipProcessing(false);
+        return;
+      }
 
       const img = new Image();
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas');
-          const maxDim = 1280;
+          const maxDim = 960;
           let w = img.width;
           let h = img.height;
 
@@ -124,23 +136,35 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, w, h);
-            setPaymentSlipUrl(canvas.toDataURL('image/jpeg', 0.82));
+            setPaymentSlipUrl(canvas.toDataURL('image/jpeg', 0.72));
           } else {
             setPaymentSlipUrl(rawResult);
           }
         } catch {
           setPaymentSlipUrl(rawResult);
+        } finally {
+          setSlipProcessing(false);
         }
       };
-      img.onerror = () => setPaymentSlipUrl(rawResult);
+      img.onerror = () => {
+        setPaymentSlipUrl(rawResult);
+        setSlipProcessing(false);
+      };
       img.src = rawResult;
     };
     reader.readAsDataURL(file);
   };
 
   const handleExecuteEtbDeposit = async () => {
+    if (depositInFlightRef.current || depositLoading) return;
+
+    if (slipProcessing) {
+      setDepositMsg({ text: 'Please wait a moment while your receipt image finishes preparing.', isError: true });
+      return;
+    }
+
     const amt = parseFloat(etbDepositAmount);
-    if (isNaN(amt) || amt < minEtbDeposit) {
+    if (!Number.isFinite(amt) || amt < minEtbDeposit) {
       setDepositMsg({
         text: `Minimum ETB deposit amount is ${minEtbDeposit.toLocaleString()} ETB (ETB VIP 1 qualifying requirement).`,
         isError: true
@@ -172,6 +196,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       return;
     }
 
+    depositInFlightRef.current = true;
     setDepositLoading(true);
     setDepositMsg(null);
 
@@ -187,22 +212,27 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         accountHolder: activeDepositInfo.accountHolder,
         accountNumber: activeDepositInfo.accountNumber
       });
-      confetti({ particleCount: 50, spread: 50, origin: { y: 0.6 }, colors: ['#10b981', '#d8b268', '#f0d395'] });
-      setDepositMsg({ text: res.message });
+      setDepositMsg({ text: res.message || 'Deposit request submitted successfully!' });
       setEtbReferenceNumber('');
       setPaymentSlipUrl('');
       setSlipFileName('');
-      onRefresh();
+      try {
+        confetti({ particleCount: 50, spread: 50, origin: { y: 0.6 }, colors: ['#10b981', '#d8b268', '#f0d395'] });
+      } catch {}
+      void onRefresh();
     } catch (err: any) {
-      setDepositMsg({ text: err.message || 'ETB deposit request submission failed', isError: true });
+      setDepositMsg({ text: err?.message || 'ETB deposit request submission failed. Please try again.', isError: true });
     } finally {
+      depositInFlightRef.current = false;
       setDepositLoading(false);
     }
   };
 
   const handleExecuteEtbWithdrawal = async () => {
+    if (withdrawInFlightRef.current || withdrawLoading) return;
+
     const amt = parseFloat(etbWithdrawAmount);
-    if (isNaN(amt) || amt < minEtbWithdrawal) {
+    if (!Number.isFinite(amt) || amt < minEtbWithdrawal) {
       setWithdrawMsg({ text: `Minimum ETB withdrawal is ${minEtbWithdrawal.toLocaleString()} ETB.`, isError: true });
       return;
     }
@@ -226,6 +256,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       return;
     }
 
+    withdrawInFlightRef.current = true;
     setWithdrawLoading(true);
     setWithdrawMsg(null);
     try {
@@ -237,12 +268,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         accountHolder: etbAccountHolder.trim(),
         accountNumber: etbAccountNumber.trim()
       });
-      setWithdrawMsg({ text: res.message });
+      setWithdrawMsg({ text: res.message || 'Withdrawal request submitted successfully!' });
       setEtbAccountNumber('');
-      onRefresh();
+      void onRefresh();
     } catch (err: any) {
-      setWithdrawMsg({ text: err.message || 'ETB bank withdrawal request failed', isError: true });
+      setWithdrawMsg({ text: err?.message || 'ETB bank withdrawal request failed. Please try again.', isError: true });
     } finally {
+      withdrawInFlightRef.current = false;
       setWithdrawLoading(false);
     }
   };
@@ -705,13 +737,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           <button
             id="confirm-deposit-btn"
+            type="button"
             onClick={handleExecuteEtbDeposit}
-            disabled={depositLoading}
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-700 to-emerald-600 hover:from-emerald-600 text-white font-extrabold text-sm shadow-lg border border-emerald-400/40 transition-all active:scale-[0.98] disabled:opacity-50"
+            disabled={depositLoading || slipProcessing}
+            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-700 to-emerald-600 hover:from-emerald-600 text-white font-extrabold text-sm shadow-lg border border-emerald-400/40 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
-            {depositLoading
-              ? 'Submitting ETB Deposit...'
-              : `Submit ETB Deposit (${Number(etbDepositAmount || 0).toLocaleString()} ETB)`}
+            {(depositLoading || slipProcessing) && <Loader2 size={16} className="animate-spin shrink-0" />}
+            <span>
+              {slipProcessing
+                ? 'Preparing Receipt...'
+                : depositLoading
+                ? 'Submitting ETB Deposit...'
+                : `Submit ETB Deposit (${Number(etbDepositAmount || 0).toLocaleString()} ETB)`}
+            </span>
           </button>
         </div>
       )}
@@ -847,13 +885,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           <button
             id="confirm-withdraw-btn"
+            type="button"
             onClick={handleExecuteEtbWithdrawal}
             disabled={withdrawLoading}
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-700 to-emerald-600 hover:from-emerald-600 text-white font-extrabold text-sm shadow-lg border border-emerald-400/40 transition-all active:scale-[0.98] disabled:opacity-50"
+            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-700 to-emerald-600 hover:from-emerald-600 text-white font-extrabold text-sm shadow-lg border border-emerald-400/40 transition-all active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
-            {withdrawLoading
-              ? 'Submitting Withdrawal...'
-              : `Request ETB Withdrawal (${Number(etbWithdrawAmount || 0).toLocaleString()} ETB)`}
+            {withdrawLoading && <Loader2 size={16} className="animate-spin shrink-0" />}
+            <span>
+              {withdrawLoading
+                ? 'Submitting Withdrawal...'
+                : `Request ETB Withdrawal (${Number(etbWithdrawAmount || 0).toLocaleString()} ETB)`}
+            </span>
           </button>
         </div>
       )}

@@ -378,7 +378,7 @@ class DatabaseManager {
     const tempFile = `${DB_FILE}.${Date.now()}.tmp`;
     try {
       db.lastUpdated = new Date().toISOString();
-      const content = JSON.stringify(db, null, 2);
+      const content = JSON.stringify(db);
 
       // Write to temp file first
       fs.writeFileSync(tempFile, content, 'utf-8');
