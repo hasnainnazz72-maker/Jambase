@@ -58,7 +58,12 @@ const APP_URL =
     ? rawConfiguredAppUrl
     : CANONICAL_APP_URL;
 
-const DEFAULT_ALLOWED_ORIGINS = ['https://mngmusic.uk', 'https://www.mngmusic.uk'];
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://mngmusic.uk',
+  'https://www.mngmusic.uk',
+  'https://localhost',
+  'capacitor://localhost'
+];
 const envAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map(s => s.trim().replace(/\/+$/, ''))
@@ -83,8 +88,9 @@ app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin && ALLOWED_ORIGINS.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Admin-Token');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-User-Id, X-Admin-Token, Cache-Control, Pragma, X-Requested-With');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   }
   if (req.method === 'OPTIONS') {

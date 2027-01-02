@@ -410,8 +410,6 @@ export const clearMemberSession = () => {
 const getUserHeaders = (extra: Record<string, string> = {}) => {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'Cache-Control': 'no-cache',
-    'Pragma': 'no-cache',
     ...extra
   };
   const uid = getMemberUserId();
@@ -1087,9 +1085,7 @@ export const api = {
     const priorToken = getMemberToken();
     clearMemberSession();
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
-      'Pragma': 'no-cache'
+      'Content-Type': 'application/json'
     };
     if (priorToken) headers['Authorization'] = `Bearer ${priorToken}`;
     const res = await fetchWithTimeout('/api/auth/register', {
@@ -1111,9 +1107,7 @@ export const api = {
     const priorToken = getMemberToken();
     clearMemberSession();
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache',
-      'Pragma': 'no-cache'
+      'Content-Type': 'application/json'
     };
     if (priorToken) headers['Authorization'] = `Bearer ${priorToken}`;
     const res = await fetchWithTimeout('/api/auth/login', {
@@ -1171,9 +1165,7 @@ export const api = {
     clearMemberSession();
     if (typeof fetch !== 'undefined') {
       const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-cache',
-        'Pragma': 'no-cache'
+        'Content-Type': 'application/json'
       };
       if (tokenToRevoke) {
         headers['Authorization'] = `Bearer ${tokenToRevoke}`;

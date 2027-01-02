@@ -51,11 +51,14 @@ export default defineConfig(() => {
           ]
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/admin(\/|$)/i, /\.apk$/i],
           runtimeCaching: [
             {
-              urlPattern: /^\/api\//,
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly'
             },
             {

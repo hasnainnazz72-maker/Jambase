@@ -16,8 +16,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 APP_URL="${APP_URL:-https://mngmusic.uk}"
-VERSION_NAME="${VERSION_NAME:-1.0.1}"
-VERSION_CODE="${VERSION_CODE:-2}"
+VERSION_NAME="${VERSION_NAME:-1.0.2}"
+VERSION_CODE="${VERSION_CODE:-3}"
 JAVA_HOME="${JAVA_HOME:-/tmp/android-build/jdk}"
 ANDROID_HOME="${ANDROID_HOME:-/tmp/android-build/sdk}"
 export JAVA_HOME ANDROID_HOME

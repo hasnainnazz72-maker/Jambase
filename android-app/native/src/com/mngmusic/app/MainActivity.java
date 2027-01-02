@@ -50,7 +50,9 @@ import java.net.URL;
 public class MainActivity extends Activity {
 
     private static final int FILE_CHOOSER_REQUEST_CODE = 1001;
-    private static final int CURRENT_VERSION_CODE = 2;
+    private static final int CURRENT_VERSION_CODE = 3;
+    private static final String PREFS_NAME = "mng_app_prefs";
+    private static final String PREF_LAST_VERSION_CODE = "last_version_code";
 
     private String baseUrl;
     private String baseHost;
@@ -257,8 +259,20 @@ public class MainActivity extends Activity {
         settings.setOffscreenPreRaster(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " MNGMusicAndroid/1.0.1");
+        // Always fetch the latest live login page & API client while online; keep localStorage/cookies intact
+        settings.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
+        settings.setUserAgentString(settings.getUserAgentString() + " MNGMusicAndroid/1.0.2");
+
+        // Clear stale HTTP asset cache on app upgrade without clearing saved cookies or localStorage logins
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int lastCode = prefs.getInt(PREF_LAST_VERSION_CODE, 0);
+            if (lastCode != CURRENT_VERSION_CODE) {
+                webView.clearCache(true);
+                prefs.edit().putInt(PREF_LAST_VERSION_CODE, CURRENT_VERSION_CODE).apply();
+            }
+        } catch (Exception ignored) {
+        }
 
         // GPU hardware rendering & clean scroll behavior
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
@@ -321,7 +335,12 @@ public class MainActivity extends Activity {
                     return true;
                 }
 
-                // Keep MNG Music (both apex and www) inside the WebView; open APK downloads via system downloader
+                // Keep MNG Music inside the WebView on one canonical origin so localStorage/sessions always match the website
+                if (host.equals("www.mngmusic.uk") && !baseHost.equals("www.mngmusic.uk")) {
+                    Uri canonical = uri.buildUpon().scheme("https").authority(baseHost.isEmpty() ? "mngmusic.uk" : baseHost).build();
+                    view.loadUrl(canonical.toString());
+                    return true;
+                }
                 boolean isMngHost = host.equals(baseHost)
                         || host.equals("mngmusic.uk")
                         || host.equals("www.mngmusic.uk");
@@ -366,6 +385,10 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
+                    // Ignore canceled navigations during login or origin canonicalization redirects
+                    if (error != null && error.getErrorCode() == WebViewClient.ERROR_UNKNOWN) {
+                        return;
+                    }
                     String desc = error != null && error.getDescription() != null
                             ? error.getDescription().toString()
                             : "Unable to load MNG MUSIC right now.";
@@ -503,6 +526,7 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
             webView.resumeTimers();
+            webView.getSettings().setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
         }
     }
 
@@ -511,7 +535,6 @@ public class MainActivity extends Activity {
         super.onPause();
         if (webView != null) {
             webView.onPause();
-            webView.pauseTimers();
         }
         CookieManager.getInstance().flush();
     }

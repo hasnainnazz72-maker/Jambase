@@ -16,10 +16,12 @@ import {
   Info,
   X,
   FileText,
-  Building2
+  Building2,
+  Maximize2
 } from 'lucide-react';
 import { DepositRequest } from '../../types';
 import { api } from '../../services/api';
+import { PaymentSlipLightbox, SlipPreviewData } from './PaymentSlipLightbox';
 
 interface RechargeApprovalQueueProps {
   deposits: DepositRequest[];
@@ -47,8 +49,11 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
   const [rejectNotes, setRejectNotes] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [localFeedback, setLocalFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [previewSlip, setPreviewSlip] = useState<SlipPreviewData | null>(null);
   const actionLockRef = useRef(false);
   const feedbackTimerRef = useRef<number | null>(null);
+  const previewSlipRef = useRef<SlipPreviewData | null>(null);
+  previewSlipRef.current = previewSlip;
 
   const showFeedback = (msg: { text: string; isError?: boolean }) => {
     setLocalFeedback(msg);
@@ -78,7 +83,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
     document.body.style.overscrollBehavior = 'contain';
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !actionLockRef.current) {
+      if (e.key === 'Escape' && !actionLockRef.current && !previewSlipRef.current) {
         setSelectedForApproval(null);
         setSelectedForRejection(null);
         setModalError(null);
@@ -586,23 +591,53 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
 
                   {/* Payment Slip Receipt Preview */}
                   {dep.paymentSlipUrl && (
-                    <div className="space-y-1 pt-1 border-t border-white/5">
-                      <span className="font-bold text-[11px] flex items-center gap-1 text-emerald-300">
-                        <FileText size={12} />
-                        <span>Uploaded Payment Slip Receipt:</span>
+                    <div className="space-y-1.5 pt-1 border-t border-white/5">
+                      <span className="font-bold text-[11px] flex items-center justify-between gap-2 text-emerald-300">
+                        <span className="flex items-center gap-1">
+                          <FileText size={12} />
+                          <span>Uploaded Payment Slip Receipt:</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewSlip({
+                              url: dep.paymentSlipUrl!,
+                              requestId: dep.id,
+                              username: dep.username,
+                              amountLabel: formatEtb(dep.amount),
+                              referenceNumber: refDisplay
+                            })
+                          }
+                          className="text-[10px] font-bold text-[#f0d395] hover:text-white flex items-center gap-1 cursor-pointer touch-manipulation"
+                        >
+                          <Maximize2 size={11} />
+                          <span>View Full Size</span>
+                        </button>
                       </span>
-                      <a
-                        href={dep.paymentSlipUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block rounded-lg overflow-hidden border border-white/10 hover:border-emerald-400 transition-colors max-h-36 bg-black flex items-center justify-center p-1"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewSlip({
+                            url: dep.paymentSlipUrl!,
+                            requestId: dep.id,
+                            username: dep.username,
+                            amountLabel: formatEtb(dep.amount),
+                            referenceNumber: refDisplay
+                          })
+                        }
+                        aria-label={`Open full-screen payment slip for ${dep.username}`}
+                        className="group relative w-full rounded-lg overflow-hidden border border-white/15 hover:border-emerald-400 transition-colors max-h-40 bg-black flex items-center justify-center p-1 cursor-pointer touch-manipulation"
                       >
                         <img
                           src={dep.paymentSlipUrl}
-                          alt="CBE Payment Slip Receipt"
-                          className="max-h-32 object-contain"
+                          alt="Payment Slip Receipt"
+                          className="max-h-36 w-auto max-w-full object-contain"
                         />
-                      </a>
+                        <span className="absolute bottom-1.5 right-1.5 px-2 py-1 rounded-md bg-black/80 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 group-hover:bg-emerald-600 group-hover:text-slate-950 transition-colors">
+                          <Maximize2 size={10} />
+                          <span>Zoom</span>
+                        </span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -748,20 +783,50 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                   </div>
 
                   {activeApprovalDeposit.paymentSlipUrl && (
-                    <div className="space-y-1 pb-2 border-b border-white/5">
-                      <span className="text-neutral-400 font-sans block">Uploaded Receipt Slip:</span>
-                      <a
-                        href={activeApprovalDeposit.paymentSlipUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-lg overflow-hidden border border-white/10 max-h-40 bg-black flex items-center justify-center p-1"
+                    <div className="space-y-1.5 pb-2 border-b border-white/5">
+                      <span className="text-neutral-400 font-sans flex items-center justify-between gap-2">
+                        <span>Uploaded Receipt Slip:</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewSlip({
+                              url: activeApprovalDeposit.paymentSlipUrl!,
+                              requestId: activeApprovalDeposit.id,
+                              username: activeApprovalDeposit.username,
+                              amountLabel: formatEtb(activeApprovalDeposit.amount),
+                              referenceNumber: activeApprovalDeposit.referenceNumber || activeApprovalDeposit.txHash || activeApprovalDeposit.txUid
+                            })
+                          }
+                          className="text-[10px] font-bold text-[#f0d395] hover:text-white flex items-center gap-1 cursor-pointer touch-manipulation"
+                        >
+                          <Maximize2 size={11} />
+                          <span>Open Full Screen</span>
+                        </button>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewSlip({
+                            url: activeApprovalDeposit.paymentSlipUrl!,
+                            requestId: activeApprovalDeposit.id,
+                            username: activeApprovalDeposit.username,
+                            amountLabel: formatEtb(activeApprovalDeposit.amount),
+                            referenceNumber: activeApprovalDeposit.referenceNumber || activeApprovalDeposit.txHash || activeApprovalDeposit.txUid
+                          })
+                        }
+                        aria-label={`Open full-screen payment slip for ${activeApprovalDeposit.username}`}
+                        className="group relative w-full rounded-lg overflow-hidden border border-white/15 hover:border-emerald-400 transition-colors max-h-44 bg-black flex items-center justify-center p-1 cursor-pointer touch-manipulation"
                       >
                         <img
                           src={activeApprovalDeposit.paymentSlipUrl}
-                          alt="CBE Payment Slip"
-                          className="max-h-36 object-contain"
+                          alt="Payment Slip"
+                          className="max-h-40 w-auto max-w-full object-contain"
                         />
-                      </a>
+                        <span className="absolute bottom-1.5 right-1.5 px-2 py-1 rounded-md bg-black/80 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 group-hover:bg-emerald-600 group-hover:text-slate-950 transition-colors">
+                          <Maximize2 size={10} />
+                          <span>Tap to zoom</span>
+                        </span>
+                      </button>
                     </div>
                   )}
 
@@ -911,6 +976,53 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                       {activeRejectionDeposit.referenceNumber || activeRejectionDeposit.txHash || activeRejectionDeposit.txUid || 'N/A'}
                     </div>
                   </div>
+                  {activeRejectionDeposit.paymentSlipUrl && (
+                    <div className="space-y-1.5 pt-2 border-t border-white/5">
+                      <span className="text-neutral-400 flex items-center justify-between gap-2">
+                        <span>Uploaded Receipt Slip:</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewSlip({
+                              url: activeRejectionDeposit.paymentSlipUrl!,
+                              requestId: activeRejectionDeposit.id,
+                              username: activeRejectionDeposit.username,
+                              amountLabel: formatEtb(activeRejectionDeposit.amount),
+                              referenceNumber: activeRejectionDeposit.referenceNumber || activeRejectionDeposit.txHash || activeRejectionDeposit.txUid
+                            })
+                          }
+                          className="text-[10px] font-bold text-[#f0d395] hover:text-white flex items-center gap-1 cursor-pointer touch-manipulation"
+                        >
+                          <Maximize2 size={11} />
+                          <span>Open Full Screen</span>
+                        </button>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewSlip({
+                            url: activeRejectionDeposit.paymentSlipUrl!,
+                            requestId: activeRejectionDeposit.id,
+                            username: activeRejectionDeposit.username,
+                            amountLabel: formatEtb(activeRejectionDeposit.amount),
+                            referenceNumber: activeRejectionDeposit.referenceNumber || activeRejectionDeposit.txHash || activeRejectionDeposit.txUid
+                          })
+                        }
+                        aria-label={`Open full-screen payment slip for ${activeRejectionDeposit.username}`}
+                        className="group relative w-full rounded-lg overflow-hidden border border-white/15 hover:border-red-400 transition-colors max-h-40 bg-black flex items-center justify-center p-1 cursor-pointer touch-manipulation"
+                      >
+                        <img
+                          src={activeRejectionDeposit.paymentSlipUrl}
+                          alt="Payment Slip"
+                          className="max-h-36 w-auto max-w-full object-contain"
+                        />
+                        <span className="absolute bottom-1.5 right-1.5 px-2 py-1 rounded-md bg-black/80 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 group-hover:bg-red-500 transition-colors">
+                          <Maximize2 size={10} />
+                          <span>Tap to zoom</span>
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -995,6 +1107,8 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
           </div>,
           document.body
         )}
+      {/* FULL-SCREEN PAYMENT SLIP LIGHTBOX (Portaled to body, z-[10050]) */}
+      <PaymentSlipLightbox slip={previewSlip} onClose={() => setPreviewSlip(null)} />
     </div>
   );
 };
