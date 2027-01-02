@@ -15,6 +15,7 @@ import { api, IncomeResponse } from '../../services/api';
 import { ETB_VIP_TIERS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
 import { MNG_MEDIA } from '../../data/mngMedia';
 import { UtcCountdown, getUtcCountdownString } from '../UtcClock';
+import { getUtcDateKey } from '../../utils/utcTime';
 
 interface GrabViewProps {
   user: User | null;
@@ -48,7 +49,7 @@ export const GrabView: React.FC<GrabViewProps> = ({
   const eligibleBalance = Math.min(workingBalance, 5000000);
   const estimatedDailyProfit = Number((eligibleBalance * dailyRate).toFixed(2));
 
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayUtc = getUtcDateKey();
   const isClaimedToday = user?.lastProfitClaimDate_ETB === todayUtc;
   const todayProfit = user?.todayEtbProfit ?? (isClaimedToday ? estimatedDailyProfit : 0);
   const totalAccumulatedProfit = user?.etbTotalVipProfit ?? user?.totalVipProfit ?? 0;

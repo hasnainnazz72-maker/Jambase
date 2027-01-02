@@ -3,6 +3,7 @@ import { X, Gift, CheckCircle2, Calendar, Sparkles, Shield, AlertCircle, Clock }
 import confetti from 'canvas-confetti';
 import { User } from '../../types';
 import { api } from '../../services/api';
+import { getUtcDateKey } from '../../utils/utcTime';
 
 interface WelfareCenterModalProps {
   isOpen: boolean;
@@ -22,7 +23,7 @@ export const WelfareCenterModal: React.FC<WelfareCenterModalProps> = ({
 
   if (!isOpen) return null;
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getUtcDateKey();
   const alreadyClaimedToday = user?.lastAttendanceClaimDate === todayStr;
   const streak = user?.attendanceStreak || 0;
 

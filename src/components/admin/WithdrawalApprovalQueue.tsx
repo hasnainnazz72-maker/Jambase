@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { WithdrawalRequest } from '../../types';
 import { api } from '../../services/api';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface WithdrawalApprovalQueueProps {
   withdrawals: WithdrawalRequest[];
@@ -394,15 +395,7 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
           {filteredWithdrawals.map((wd) => {
             const isPending = wd.status === 'Pending';
             const isApproved = wd.status === 'Approved' || wd.status === 'Completed';
-            const dateFormatted = new Date(wd.createdAt).toLocaleString('en-US', {
-              year: 'numeric',
-              month: 'short',
-              day: '2-digit',
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-              hour12: true
-            });
+            const dateFormatted = formatUtcDateTime(wd.createdAt);
 
             const userBalAtReq = wd.userBalanceAtRequest ?? wd.currentUserBalance ?? 0;
             const feeAmt = wd.fee ?? Number((wd.amount * 0.05).toFixed(2));
@@ -442,8 +435,8 @@ export const WithdrawalApprovalQueue: React.FC<WithdrawalApprovalQueueProps> = (
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[11px] text-neutral-400">
-                      <Clock size={12} className="text-neutral-500" />
+                    <div className="flex items-center gap-2 text-[11px] text-neutral-400 font-mono">
+                      <Clock size={12} className="text-neutral-500 shrink-0" />
                       <span>{dateFormatted}</span>
                     </div>
                   </div>

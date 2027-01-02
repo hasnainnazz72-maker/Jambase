@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Bell } from 'lucide-react';
 import { PlatformNotice } from '../types';
+import { formatUtcDate } from '../utils/utcTime';
 
 interface NotificationModalProps {
   isOpen: boolean;
@@ -41,7 +42,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({ isOpen, on
                   <span className="w-1.5 h-1.5 rounded-full bg-[#d8b268]"></span>
                   {notice.title}
                 </span>
-                <span className="text-[10px] text-neutral-500">{notice.date}</span>
+                <span className="text-[10px] text-neutral-500 font-mono shrink-0">{formatUtcDate(notice.date, notice.date)}</span>
               </div>
               <p className="text-neutral-400 text-[11px] leading-relaxed">
                 {notice.content}

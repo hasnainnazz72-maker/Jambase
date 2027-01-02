@@ -9,6 +9,7 @@ import {
   Check
 } from 'lucide-react';
 import { WithdrawalRequest, User } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface WithdrawalHistoryModalProps {
   isOpen: boolean;
@@ -144,7 +145,7 @@ export const WithdrawalHistoryModal: React.FC<WithdrawalHistoryModalProps> = ({
 
                     <div className="flex items-center justify-between text-[10px] text-neutral-500">
                       <span>TXID: {wd.txId}</span>
-                      <span>{new Date(wd.createdAt).toLocaleString()}</span>
+                      <span className="font-mono">{formatUtcDateTime(wd.createdAt)}</span>
                     </div>
 
                     {wd.rejectReason && (

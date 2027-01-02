@@ -1,3 +1,4 @@
+process.env.TZ = 'UTC';
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
@@ -16,6 +17,7 @@ import {
   INITIAL_TASKS,
   INITIAL_NOTICES
 } from './src/data/seedData';
+import { DEFAULT_TEAM_REWARD_MILESTONES } from './src/data/teamRewardsDefaults';
 import {
   User,
   Ticket,
@@ -30,7 +32,12 @@ import {
   AuditLogEntry,
   PlatformCurrencyConfig,
   CurrencyCode,
-  TaskCommissionRecord
+  TaskCommissionRecord,
+  TeamRewardMilestone,
+  TeamRewardMilestoneView,
+  TeamRewardClaim,
+  TeamRewardEligibilityOverride,
+  TeamRewardStatus
 } from './src/types';
 import {
   createPreDeploymentSnapshot,
@@ -47,6 +54,7 @@ import {
   saveApkReleaseFromBuffer,
   deleteCurrentApkRelease
 } from './src/server/apkReleaseStore';
+import { formatUtcDateTime } from './src/utils/utcTime';
 
 const app = express();
 app.disable('x-powered-by');
@@ -188,6 +196,7 @@ const PRIVATE_NO_STORE_PREFIXES = [
   '/api/income',
   '/api/team',
   '/api/tasks',
+  '/api/team-rewards',
   '/api/task-commissions',
   '/api/purchases',
   '/api/ledger',
@@ -252,6 +261,14 @@ let transactions = db.transactions;
 let withdrawals = db.withdrawals;
 let deposits = db.deposits;
 let userTasks = db.userTasks;
+let teamRewardMilestones: TeamRewardMilestone[] = Array.isArray(db.teamRewardMilestones) && db.teamRewardMilestones.length > 0
+  ? db.teamRewardMilestones
+  : DEFAULT_TEAM_REWARD_MILESTONES.map(m => ({ ...m }));
+let teamRewardClaims: TeamRewardClaim[] = Array.isArray(db.teamRewardClaims) ? db.teamRewardClaims : [];
+let teamRewardEligibilityOverrides: Record<string, TeamRewardEligibilityOverride> =
+  db.teamRewardEligibilityOverrides && typeof db.teamRewardEligibilityOverrides === 'object'
+    ? db.teamRewardEligibilityOverrides
+    : {};
 let auditLogs: AuditLogEntry[] = db.auditLogs || [];
 let currencyConfig: PlatformCurrencyConfig = db.currencyConfig
   ? { ...DEFAULT_CURRENCY_CONFIG, ...db.currencyConfig }
@@ -276,6 +293,14 @@ function syncMemoryPointers() {
   withdrawals = db.withdrawals;
   deposits = db.deposits;
   userTasks = db.userTasks;
+  teamRewardMilestones = Array.isArray(db.teamRewardMilestones) && db.teamRewardMilestones.length > 0
+    ? db.teamRewardMilestones
+    : DEFAULT_TEAM_REWARD_MILESTONES.map(m => ({ ...m }));
+  teamRewardClaims = Array.isArray(db.teamRewardClaims) ? db.teamRewardClaims : [];
+  teamRewardEligibilityOverrides =
+    db.teamRewardEligibilityOverrides && typeof db.teamRewardEligibilityOverrides === 'object'
+      ? db.teamRewardEligibilityOverrides
+      : {};
   auditLogs = db.auditLogs || [];
   currencyConfig = db.currencyConfig
     ? { ...DEFAULT_CURRENCY_CONFIG, ...db.currencyConfig }
@@ -300,6 +325,9 @@ function persistDb(reason?: string, triggerBackup: boolean = false) {
   db.withdrawals = withdrawals;
   db.deposits = deposits;
   db.userTasks = userTasks;
+  db.teamRewardMilestones = teamRewardMilestones;
+  db.teamRewardClaims = teamRewardClaims;
+  db.teamRewardEligibilityOverrides = teamRewardEligibilityOverrides;
   db.auditLogs = auditLogs;
   db.currencyConfig = currencyConfig;
   db.telegramSupportConfig = telegramSupportConfig;
@@ -1368,9 +1396,14 @@ function recalculateUserState(userId: string = PRIMARY_USER_ID) {
 
 // Health check
 app.get('/api/health', (req, res) => {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   res.json({
     status: 'ok',
-    time: new Date().toISOString(),
+    time: nowIso,
+    serverUtc: nowIso,
+    serverUtcMs: nowMs,
+    timezone: 'UTC',
     platform: 'MNG MUSIC',
     currency: 'ETB',
     appUrl: APP_URL || undefined
@@ -1400,9 +1433,14 @@ app.get('/api/bootstrap', (req, res) => {
   if (req.headers['if-none-match'] === etag) {
     return res.status(304).end();
   }
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   return res.json({
     success: true,
     currency: 'ETB',
+    serverUtc: nowIso,
+    serverUtcMs: nowMs,
+    timezone: 'UTC',
     tickets,
     categories,
     artists,
@@ -2277,7 +2315,7 @@ app.post('/api/finance/deposit', (req, res) => {
       newBalance: prevEtbBal,
       status: 'pending',
       title: `${activeBankInfo.bankName} ETB Deposit Request`,
-      description: `Deposit request of ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} (Ref: ${cleanRef}, Date: ${cleanDate}). Pending manual Admin verification.`,
+      description: `Deposit request of ${depAmount.toLocaleString()} ETB via ${activeBankInfo.bankName} (Ref: ${cleanRef}, Date: ${cleanDate} UTC). Pending manual Admin verification.`,
       txHash: cleanRef,
       createdAt: nowIso
     });
@@ -2744,6 +2782,602 @@ app.post('/api/tasks/claim', (req, res) => {
     tasks,
     summary,
     user
+  });
+});
+
+// =============================================================================
+// ABC TEAM ACHIEVEMENT & REWARDS ENGINE (A + B + C VERIFIED ACTIVE MEMBERS)
+// =============================================================================
+const claimingTeamRewardLocks = new Set<string>();
+
+function getSortedTeamRewardMilestones(includeDisabled = false): TeamRewardMilestone[] {
+  const list = Array.isArray(teamRewardMilestones) && teamRewardMilestones.length > 0
+    ? teamRewardMilestones
+    : DEFAULT_TEAM_REWARD_MILESTONES.map(m => ({ ...m }));
+  return [...list]
+    .filter(m => includeDisabled || m.enabled !== false)
+    .sort((a, b) => a.requiredMembers - b.requiredMembers);
+}
+
+function getAbcTeamBreakdown(user: User) {
+  const allRefs = getReferralsForUser(user);
+  const suspendedUsernames = new Set(
+    Object.values(users)
+      .filter(u => u.status === 'suspended')
+      .map(u => (u.username || '').trim().toLowerCase())
+  );
+
+  let levelAActive = 0;
+  let levelBActive = 0;
+  let levelCActive = 0;
+  let levelAAll = 0;
+  let levelBAll = 0;
+  let levelCAll = 0;
+
+  for (const r of allRefs) {
+    const unameLower = (r.username || '').trim().toLowerCase();
+    const isActiveValid = Boolean(r.isValid) && !suspendedUsernames.has(unameLower);
+    if (r.level === 1) {
+      levelAAll += 1;
+      if (isActiveValid) levelAActive += 1;
+    } else if (r.level === 2) {
+      levelBAll += 1;
+      if (isActiveValid) levelBActive += 1;
+    } else if (r.level === 3) {
+      levelCAll += 1;
+      if (isActiveValid) levelCActive += 1;
+    }
+  }
+
+  return {
+    levelAActive,
+    levelBActive,
+    levelCActive,
+    totalAbcActive: levelAActive + levelBActive + levelCActive,
+    levelAAll,
+    levelBAll,
+    levelCAll,
+    totalAbcAll: levelAAll + levelBAll + levelCAll
+  };
+}
+
+function checkMemberTeamRewardEligibility(user: User): { eligible: boolean; reason?: string } {
+  if (user.status === 'suspended') {
+    return { eligible: false, reason: 'Account is suspended and ineligible for team achievement rewards.' };
+  }
+  const override = teamRewardEligibilityOverrides[user.id];
+  if (override && override.eligible === false) {
+    return { eligible: false, reason: override.reason || 'Team reward claims are temporarily paused by Admin review.' };
+  }
+  return { eligible: true };
+}
+
+function buildTeamRewardsDashboard(user: User) {
+  const counts = getAbcTeamBreakdown(user);
+  const eligibility = checkMemberTeamRewardEligibility(user);
+  const activeMilestones = getSortedTeamRewardMilestones(false);
+  const userClaims = teamRewardClaims
+    .filter(c => c.userId === user.id)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const milestoneViews: TeamRewardMilestoneView[] = activeMilestones.map(m => {
+    const idempotencyKey = `TEAM_ABC:ETB:${user.id}:${m.id}`;
+    const claimedRecord = userClaims.find(c => c.milestoneId === m.id && c.status === 'claimed');
+    const pendingRecord = userClaims.find(c => c.milestoneId === m.id && c.status === 'pending');
+    const latestRejected = !claimedRecord && !pendingRecord
+      ? userClaims.find(c => c.milestoneId === m.id && c.status === 'rejected')
+      : undefined;
+    const ledgerClaimed = transactions.some(
+      t => t.userId === user.id && t.type === 'task_reward' && t.currency === 'ETB' && t.sourceTaskKey === idempotencyKey
+    );
+
+    let status: TeamRewardStatus = 'LOCKED';
+    if (claimedRecord || ledgerClaimed) {
+      status = 'CLAIMED';
+    } else if (pendingRecord) {
+      status = 'PENDING';
+    } else if (counts.totalAbcActive >= m.requiredMembers && eligibility.eligible) {
+      status = 'AVAILABLE';
+    }
+
+    const progressMembers = Math.min(m.requiredMembers, counts.totalAbcActive);
+    const remainingMembers = Math.max(0, m.requiredMembers - counts.totalAbcActive);
+    const progressPercent = m.requiredMembers > 0
+      ? Math.min(100, Math.round((counts.totalAbcActive / m.requiredMembers) * 100))
+      : 0;
+
+    return {
+      ...m,
+      status,
+      progressMembers,
+      remainingMembers,
+      progressPercent,
+      claimId: claimedRecord?.id || pendingRecord?.id || latestRejected?.id,
+      claimedAt: claimedRecord?.processedAt || claimedRecord?.createdAt,
+      transactionId: claimedRecord?.transactionId,
+      rejectReason: latestRejected?.rejectReason
+    };
+  });
+
+  const achievedMilestones = milestoneViews.filter(m => counts.totalAbcActive >= m.requiredMembers);
+  const currentAchievement = achievedMilestones.length > 0 ? achievedMilestones[achievedMilestones.length - 1] : null;
+  const nextMilestone = milestoneViews.find(m => counts.totalAbcActive < m.requiredMembers) || null;
+
+  const totalRewardsClaimedEtb = Number(
+    userClaims
+      .filter(c => c.status === 'claimed')
+      .reduce((sum, c) => sum + (c.rewardAmount || 0), 0)
+      .toFixed(2)
+  );
+  const availableRewardsEtb = Number(
+    milestoneViews
+      .filter(m => m.status === 'AVAILABLE')
+      .reduce((sum, m) => sum + (m.rewardAmount || 0), 0)
+      .toFixed(2)
+  );
+  const pendingRewardsEtb = Number(
+    milestoneViews
+      .filter(m => m.status === 'PENDING')
+      .reduce((sum, m) => sum + (m.rewardAmount || 0), 0)
+      .toFixed(2)
+  );
+  const totalRewardsEarnedEtb = Number((totalRewardsClaimedEtb + availableRewardsEtb + pendingRewardsEtb).toFixed(2));
+  const totalPossibleRewardsEtb = Number(
+    activeMilestones.reduce((sum, m) => sum + (m.rewardAmount || 0), 0).toFixed(2)
+  );
+
+  const nextTarget = nextMilestone?.requiredMembers ?? null;
+  const progressPercent = nextTarget
+    ? Math.min(100, Math.round((counts.totalAbcActive / nextTarget) * 100))
+    : 100;
+
+  return {
+    milestones: milestoneViews,
+    claims: userClaims,
+    summary: {
+      totalAbcActiveMembers: counts.totalAbcActive,
+      totalAbcAllMembers: counts.totalAbcAll,
+      levelAActiveMembers: counts.levelAActive,
+      levelBActiveMembers: counts.levelBActive,
+      levelCActiveMembers: counts.levelCActive,
+      levelAAllMembers: counts.levelAAll,
+      levelBAllMembers: counts.levelBAll,
+      levelCAllMembers: counts.levelCAll,
+      currentAchievementTitle: currentAchievement
+        ? `${currentAchievement.title} (${currentAchievement.requiredMembers.toLocaleString()} Active)`
+        : 'Starter Leader',
+      currentAchievementTarget: currentAchievement?.requiredMembers ?? null,
+      nextMilestoneTitle: nextMilestone?.title ?? null,
+      nextMilestoneTarget: nextMilestone?.requiredMembers ?? null,
+      nextMilestoneReward: nextMilestone?.rewardAmount ?? null,
+      remainingMembersForNext: nextTarget ? Math.max(0, nextTarget - counts.totalAbcActive) : 0,
+      progressPercent,
+      totalRewardsEarnedEtb,
+      totalRewardsClaimedEtb,
+      availableRewardsEtb,
+      pendingRewardsEtb,
+      totalPossibleRewardsEtb,
+      claimedCount: milestoneViews.filter(m => m.status === 'CLAIMED').length,
+      availableCount: milestoneViews.filter(m => m.status === 'AVAILABLE').length,
+      pendingCount: milestoneViews.filter(m => m.status === 'PENDING').length,
+      totalMilestonesCount: milestoneViews.length,
+      isEligible: eligibility.eligible,
+      ineligibilityReason: eligibility.reason,
+      currency: 'ETB' as const
+    }
+  };
+}
+
+function creditTeamRewardToWallet(user: User, claim: TeamRewardClaim, processedBy: string) {
+  const prevEtb = typeof user.etbBalance === 'number' ? user.etbBalance : 0;
+  const rewardAmount = Number(claim.rewardAmount);
+  const nowIso = new Date().toISOString();
+  const txId = generateUniqueId('TXN-TEAM-ETB');
+  const incId = generateUniqueId('INC-TEAM-ETB');
+
+  user.etbBalance = Number((prevEtb + rewardAmount).toFixed(2));
+  user.etbTotalAssets = Number((user.etbBalance + (user.etbFrozenBalance || 0)).toFixed(2));
+  user.etbTotalEarnedIncome = Number(((user.etbTotalEarnedIncome || 0) + rewardAmount).toFixed(2));
+
+  claim.status = 'claimed';
+  claim.transactionId = txId;
+  claim.incomeRecordId = incId;
+  claim.processedAt = nowIso;
+  claim.processedBy = processedBy;
+
+  transactions.unshift({
+    id: txId,
+    userId: user.id,
+    type: 'task_reward',
+    category: 'task_reward',
+    amount: rewardAmount,
+    currency: 'ETB',
+    sourceTaskKey: claim.idempotencyKey,
+    previousBalance: prevEtb,
+    newBalance: user.etbBalance,
+    status: 'completed',
+    title: `Team Achievement Reward: ${claim.requiredMembers.toLocaleString()} ABC Members`,
+    description: `Credited +${rewardAmount.toLocaleString()} ETB for reaching ${claim.requiredMembers.toLocaleString()} verified active ABC team members (${claim.milestoneTitle}).`,
+    createdAt: nowIso
+  });
+
+  incomeRecords.unshift({
+    id: incId,
+    userId: user.id,
+    ticketName: `ABC Team Reward: ${claim.requiredMembers.toLocaleString()} Members (+${rewardAmount.toLocaleString()} ETB)`,
+    categoryType: 'task_reward',
+    previousBalance: prevEtb,
+    incomeAmount: rewardAmount,
+    currency: 'ETB',
+    vipLevel: user.etbVipLevel || 1,
+    dailyRate: 0,
+    newBalance: user.etbBalance,
+    timestamp: nowIso,
+    status: 'credited',
+    transactionId: txId,
+    sourceTaskKey: claim.idempotencyKey,
+    notes: `One-time ABC Team Achievement reward (${claim.levelACountAtClaim} A + ${claim.levelBCountAtClaim} B + ${claim.levelCCountAtClaim} C = ${claim.verifiedAbcCountAtClaim} verified active).`
+  });
+
+  recalculateUserState(user.id);
+}
+
+// GET ABC Team Achievement & Rewards Dashboard (authenticated member)
+app.get('/api/team-rewards/dashboard', (req, res) => {
+  const targetId = resolveUserId(req);
+  if (!targetId || !users[targetId]) {
+    return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
+  }
+  const user = recalculateUserState(targetId);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  const { milestones, claims, summary } = buildTeamRewardsDashboard(user);
+  const nowMs = Date.now();
+  return res.json({
+    success: true,
+    currency: 'ETB',
+    milestones,
+    claims,
+    summary,
+    user: sanitizeUserForClient(user),
+    serverUtc: new Date(nowMs).toISOString(),
+    serverUtcMs: nowMs
+  });
+});
+
+// POST Claim ABC Team Achievement Reward (server-verified, idempotent, direct ETB credit or approval queue)
+app.post('/api/team-rewards/claim', (req, res) => {
+  const milestoneId = String(req.body?.milestoneId || '').trim();
+  const targetId = resolveUserId(req);
+  if (!targetId || !users[targetId]) {
+    return res.status(401).json({ error: 'Unauthorized: Valid member session required' });
+  }
+  const lockKey = `${targetId}:${milestoneId}`;
+  if (claimingTeamRewardLocks.has(lockKey)) {
+    return res.status(409).json({ error: 'A claim request for this milestone is already in progress. Please wait.' });
+  }
+
+  claimingTeamRewardLocks.add(lockKey);
+  try {
+    const user = users[targetId];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const eligibility = checkMemberTeamRewardEligibility(user);
+    if (!eligibility.eligible) {
+      return res.status(403).json({ error: eligibility.reason || 'Not eligible for team rewards.' });
+    }
+
+    const milestone = getSortedTeamRewardMilestones(false).find(m => m.id === milestoneId);
+    if (!milestone) {
+      return res.status(400).json({ error: 'Invalid or disabled team achievement milestone.' });
+    }
+
+    const idempotencyKey = `TEAM_ABC:ETB:${user.id}:${milestone.id}`;
+    const alreadyClaimed =
+      teamRewardClaims.some(c => c.idempotencyKey === idempotencyKey && c.status === 'claimed') ||
+      transactions.some(t => t.userId === user.id && t.type === 'task_reward' && t.currency === 'ETB' && t.sourceTaskKey === idempotencyKey);
+    if (alreadyClaimed) {
+      return res.status(400).json({ error: 'This team achievement reward has already been claimed.' });
+    }
+
+    const alreadyPending = teamRewardClaims.find(c => c.idempotencyKey === idempotencyKey && c.status === 'pending');
+    if (alreadyPending) {
+      return res.status(400).json({ error: 'Your claim for this milestone is already pending Admin approval.' });
+    }
+
+    const counts = getAbcTeamBreakdown(user);
+    if (counts.totalAbcActive < milestone.requiredMembers) {
+      const remaining = milestone.requiredMembers - counts.totalAbcActive;
+      return res.status(400).json({
+        error: `Milestone requirement not met yet. You have ${counts.totalAbcActive.toLocaleString()} / ${milestone.requiredMembers.toLocaleString()} verified active ABC members (${remaining.toLocaleString()} more needed).`
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const claimRecord: TeamRewardClaim = {
+      id: generateUniqueId('TRW-ETB'),
+      userId: user.id,
+      username: user.username,
+      milestoneId: milestone.id,
+      milestoneTitle: milestone.title,
+      requiredMembers: milestone.requiredMembers,
+      rewardAmount: Number(milestone.rewardAmount),
+      currency: 'ETB',
+      verifiedAbcCountAtClaim: counts.totalAbcActive,
+      levelACountAtClaim: counts.levelAActive,
+      levelBCountAtClaim: counts.levelBActive,
+      levelCCountAtClaim: counts.levelCActive,
+      status: milestone.requiresApproval ? 'pending' : 'claimed',
+      idempotencyKey,
+      createdAt: nowIso
+    };
+
+    teamRewardClaims.unshift(claimRecord);
+
+    if (milestone.requiresApproval) {
+      persistDb(`ABC Team Reward Claim Submitted (Pending Approval): ${milestone.requiredMembers} members (${claimRecord.rewardAmount.toLocaleString()} ETB) by ${user.username}`);
+      broadcastAdminActivity({
+        type: 'SYSTEM_AUDIT',
+        title: 'ABC Team Reward Claim Pending',
+        description: `Member ${user.username} requested ${claimRecord.rewardAmount.toLocaleString()} ETB for ${milestone.requiredMembers.toLocaleString()} verified active ABC members.`,
+        performedBy: `member:${user.username}`,
+        targetType: 'user',
+        targetId: user.id,
+        data: { claimId: claimRecord.id, milestoneId: milestone.id, rewardAmount: claimRecord.rewardAmount }
+      });
+      const dashboard = buildTeamRewardsDashboard(user);
+      return res.json({
+        success: true,
+        status: 'pending',
+        message: `Claim submitted for ${claimRecord.rewardAmount.toLocaleString()} ETB (${milestone.title}). Pending Admin approval.`,
+        claim: claimRecord,
+        ...dashboard,
+        user: sanitizeUserForClient(user)
+      });
+    }
+
+    creditTeamRewardToWallet(user, claimRecord, 'auto:verified');
+    persistDb(`ABC Team Reward Claimed: ${milestone.requiredMembers} members (+${claimRecord.rewardAmount.toLocaleString()} ETB) by ${user.username}`);
+
+    broadcastAdminActivity({
+      type: 'BALANCE_ADJUSTED',
+      title: 'ABC Team Reward Claimed',
+      description: `Member ${user.username} claimed +${claimRecord.rewardAmount.toLocaleString()} ETB for ${milestone.requiredMembers.toLocaleString()} verified active ABC members.`,
+      performedBy: `member:${user.username}`,
+      targetType: 'user',
+      targetId: user.id,
+      data: { claimId: claimRecord.id, milestoneId: milestone.id, rewardAmount: claimRecord.rewardAmount, abcActive: counts.totalAbcActive }
+    });
+
+    const dashboard = buildTeamRewardsDashboard(user);
+    return res.json({
+      success: true,
+      status: 'claimed',
+      message: `Congratulations! +${claimRecord.rewardAmount.toLocaleString()} ETB has been credited to your ETB wallet for ${milestone.title} (${milestone.requiredMembers.toLocaleString()} active ABC members).`,
+      claim: claimRecord,
+      ...dashboard,
+      user: sanitizeUserForClient(user)
+    });
+  } finally {
+    claimingTeamRewardLocks.delete(lockKey);
+  }
+});
+
+// GET Admin ABC Team Rewards Overview (Milestones, Claims, Live Member Eligibility)
+app.get('/api/admin/team-rewards', requireAdminAuth, (_req, res) => {
+  const milestones = getSortedTeamRewardMilestones(true);
+  const claims = [...teamRewardClaims].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const members = Object.values(users).map(u => {
+    const counts = getAbcTeamBreakdown(u);
+    const elig = checkMemberTeamRewardEligibility(u);
+    const userClaims = claims.filter(c => c.userId === u.id);
+    const claimedEtb = Number(
+      userClaims.filter(c => c.status === 'claimed').reduce((s, c) => s + (c.rewardAmount || 0), 0).toFixed(2)
+    );
+    const earnedEtb = Number(
+      milestones
+        .filter(m => m.enabled !== false && counts.totalAbcActive >= m.requiredMembers && elig.eligible)
+        .reduce((s, m) => s + (m.rewardAmount || 0), 0)
+        .toFixed(2)
+    );
+    return {
+      userId: u.id,
+      username: u.username,
+      phone: u.phone,
+      referralCode: u.referralCode,
+      levelAActive: counts.levelAActive,
+      levelBActive: counts.levelBActive,
+      levelCActive: counts.levelCActive,
+      totalAbcActive: counts.totalAbcActive,
+      totalAbcAll: counts.totalAbcAll,
+      earnedEtb: Math.max(earnedEtb, claimedEtb),
+      claimedEtb,
+      pendingClaimsCount: userClaims.filter(c => c.status === 'pending').length,
+      claimedMilestonesCount: userClaims.filter(c => c.status === 'claimed').length,
+      accountStatus: u.status || 'active',
+      eligible: elig.eligible,
+      overrideReason: teamRewardEligibilityOverrides[u.id]?.reason
+    };
+  }).sort((a, b) => b.totalAbcActive - a.totalAbcActive || b.claimedEtb - a.claimedEtb);
+
+  const nowMs = Date.now();
+  return res.json({
+    success: true,
+    milestones,
+    claims,
+    members,
+    totals: {
+      totalMilestones: milestones.length,
+      enabledMilestones: milestones.filter(m => m.enabled !== false).length,
+      totalClaimsCount: claims.length,
+      pendingClaimsCount: claims.filter(c => c.status === 'pending').length,
+      claimedCount: claims.filter(c => c.status === 'claimed').length,
+      rejectedCount: claims.filter(c => c.status === 'rejected').length,
+      totalClaimedEtb: Number(claims.filter(c => c.status === 'claimed').reduce((s, c) => s + (c.rewardAmount || 0), 0).toFixed(2)),
+      totalPendingEtb: Number(claims.filter(c => c.status === 'pending').reduce((s, c) => s + (c.rewardAmount || 0), 0).toFixed(2))
+    },
+    serverUtc: new Date(nowMs).toISOString(),
+    serverUtcMs: nowMs
+  });
+});
+
+// PUT Admin Update ABC Team Rewards Milestones Configuration
+app.put('/api/admin/team-rewards/milestones', requireAdminAuth, (req, res) => {
+  const incoming = req.body?.milestones;
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return res.status(400).json({ error: 'Milestones array is required and cannot be empty.' });
+  }
+  const seenIds = new Set<string>();
+  const nowIso = new Date().toISOString();
+  const normalized: TeamRewardMilestone[] = [];
+
+  for (let idx = 0; idx < incoming.length; idx++) {
+    const raw = incoming[idx];
+    const id = String(raw?.id || `abc-team-custom-${idx + 1}`).trim();
+    const title = String(raw?.title || '').trim();
+    const requiredMembers = Math.floor(Number(raw?.requiredMembers));
+    const rewardAmount = Number(Number(raw?.rewardAmount).toFixed(2));
+    if (!id || seenIds.has(id)) {
+      return res.status(400).json({ error: `Duplicate or invalid milestone ID: "${id}".` });
+    }
+    if (!title) {
+      return res.status(400).json({ error: `Milestone #${idx + 1} requires a title.` });
+    }
+    if (!Number.isFinite(requiredMembers) || requiredMembers < 1) {
+      return res.status(400).json({ error: `Milestone "${title}" must require at least 1 active member.` });
+    }
+    if (!Number.isFinite(rewardAmount) || rewardAmount <= 0) {
+      return res.status(400).json({ error: `Milestone "${title}" must have a positive ETB reward amount.` });
+    }
+    seenIds.add(id);
+    normalized.push({
+      id,
+      order: idx + 1,
+      title,
+      requiredMembers,
+      rewardAmount,
+      enabled: raw?.enabled !== false,
+      requiresApproval: Boolean(raw?.requiresApproval),
+      updatedAt: nowIso
+    });
+  }
+
+  normalized.sort((a, b) => a.requiredMembers - b.requiredMembers);
+  normalized.forEach((m, i) => { m.order = i + 1; });
+  teamRewardMilestones = normalized;
+
+  persistDb(`Admin updated ABC Team Reward milestones (${normalized.length} tiers)`);
+  broadcastAdminActivity({
+    type: 'SETTINGS_UPDATED',
+    title: 'ABC Team Milestones Updated',
+    description: `Admin updated ${normalized.length} ABC Team Achievement milestone configurations.`,
+    performedBy: (req as any).adminUser?.username || 'SuperAdmin',
+    targetType: 'system',
+    targetId: 'team-rewards'
+  });
+
+  return res.json({
+    success: true,
+    message: `Saved ${normalized.length} ABC Team Achievement milestone(s) successfully.`,
+    milestones: teamRewardMilestones
+  });
+});
+
+// POST Admin Reset ABC Team Reward Milestones to Default 16 Tiers (never deletes claims or balances)
+app.post('/api/admin/team-rewards/milestones/reset', requireAdminAuth, (req, res) => {
+  const nowIso = new Date().toISOString();
+  teamRewardMilestones = DEFAULT_TEAM_REWARD_MILESTONES.map(m => ({ ...m, updatedAt: nowIso }));
+  persistDb('Admin reset ABC Team Reward milestones to default 16 tiers');
+  return res.json({
+    success: true,
+    message: 'Default 16 ABC Team Achievement milestones restored. Existing claims and member balances are untouched.',
+    milestones: teamRewardMilestones
+  });
+});
+
+// POST Admin Approve or Reject Pending ABC Team Reward Claim
+app.post('/api/admin/team-rewards/claims/:claimId/action', requireAdminAuth, (req, res) => {
+  const claimId = String(req.params.claimId || '').trim();
+  const action = String(req.body?.action || '').trim();
+  const rejectReason = String(req.body?.rejectReason || '').trim();
+  const operator = (req as any).adminUser?.username || 'SuperAdmin';
+
+  const claim = teamRewardClaims.find(c => c.id === claimId);
+  if (!claim) return res.status(404).json({ error: `Team reward claim "${claimId}" not found.` });
+  if (claim.status !== 'pending') {
+    return res.status(400).json({ error: `Claim "${claimId}" has already been processed (${claim.status}).` });
+  }
+
+  const user = users[claim.userId];
+  if (!user) return res.status(404).json({ error: 'Associated member account not found.' });
+
+  if (action === 'Approve') {
+    const ledgerExists = transactions.some(
+      t => t.userId === user.id && t.type === 'task_reward' && t.currency === 'ETB' && t.sourceTaskKey === claim.idempotencyKey
+    );
+    if (ledgerExists) {
+      claim.status = 'claimed';
+      claim.processedAt = new Date().toISOString();
+      claim.processedBy = operator;
+      persistDb(`ABC Team Reward Claim reconciled as already paid (#${claim.id})`);
+      return res.status(400).json({ error: 'This milestone reward was already credited in the transaction ledger.' });
+    }
+    creditTeamRewardToWallet(user, claim, operator);
+    persistDb(`Admin Approved ABC Team Reward #${claim.id} (+${claim.rewardAmount.toLocaleString()} ETB) for ${user.username}`);
+    broadcastAdminActivity({
+      type: 'BALANCE_ADJUSTED',
+      title: 'ABC Team Reward Approved',
+      description: `Admin approved +${claim.rewardAmount.toLocaleString()} ETB for ${user.username} (${claim.milestoneTitle}).`,
+      performedBy: operator,
+      targetType: 'user',
+      targetId: user.id
+    });
+    return res.json({
+      success: true,
+      message: `Approved and credited +${claim.rewardAmount.toLocaleString()} ETB to ${user.username}'s ETB wallet.`,
+      claim
+    });
+  }
+
+  if (action === 'Reject') {
+    claim.status = 'rejected';
+    claim.rejectReason = rejectReason || 'Eligibility verification did not pass review.';
+    claim.processedAt = new Date().toISOString();
+    claim.processedBy = operator;
+    persistDb(`Admin Rejected ABC Team Reward #${claim.id} for ${user.username}`);
+    return res.json({
+      success: true,
+      message: `Claim #${claim.id} rejected.`,
+      claim
+    });
+  }
+
+  return res.status(400).json({ error: 'Invalid action. Use "Approve" or "Reject".' });
+});
+
+// POST Admin Toggle Member Eligibility for ABC Team Rewards
+app.post('/api/admin/team-rewards/eligibility/:userId', requireAdminAuth, (req, res) => {
+  const userId = String(req.params.userId || '').trim();
+  const user = users[userId];
+  if (!user) return res.status(404).json({ error: 'Member not found.' });
+
+  const eligible = Boolean(req.body?.eligible);
+  const reason = String(req.body?.reason || '').trim();
+  const operator = (req as any).adminUser?.username || 'SuperAdmin';
+
+  teamRewardEligibilityOverrides[userId] = {
+    userId,
+    eligible,
+    reason: eligible ? undefined : (reason || 'Temporarily paused by Admin review.'),
+    updatedAt: new Date().toISOString(),
+    updatedBy: operator
+  };
+
+  persistDb(`Admin set ABC Team Reward eligibility for ${user.username} to ${eligible ? 'ELIGIBLE' : 'PAUSED'}`);
+  return res.json({
+    success: true,
+    message: `${user.username} is now ${eligible ? 'eligible' : 'paused'} for ABC Team Achievement Rewards.`,
+    override: teamRewardEligibilityOverrides[userId]
   });
 });
 
@@ -3382,6 +4016,9 @@ app.get('/api/admin/overview', requireAdminAuth, (req, res) => {
     membersList: allUsersList,
     recentAuditLogs: auditLogs.slice(0, 50),
     serverTime: new Date().toISOString(),
+    serverUtc: new Date().toISOString(),
+    serverUtcMs: Date.now(),
+    timezone: 'UTC',
     deployVerification: getVerificationStatus()
   });
 });
@@ -4035,7 +4672,7 @@ app.post('/api/admin/deposits/:id/action', requireAdminAuth, (req, res) => {
     // Strict Idempotency Check: Prevent duplicate approvals, duplicate balance credits, or double processing
     if (dep.status !== 'Pending') {
       return res.status(400).json({
-        error: `Duplicate action rejected: Recharge request #${dep.id} has already been ${dep.status.toLowerCase()} on ${dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'a previous action'}.`
+        error: `Duplicate action rejected: Recharge request #${dep.id} has already been ${dep.status.toLowerCase()} on ${dep.processedAt ? formatUtcDateTime(dep.processedAt) : 'a previous action'}.`
       });
     }
 
@@ -4249,7 +4886,7 @@ app.post('/api/admin/withdrawals/:id/action', requireAdminAuth, (req, res) => {
     // Strict Idempotency Check: Only Pending withdrawals may be approved or rejected
     if (wd.status !== 'Pending') {
       return res.status(400).json({
-        error: `Duplicate action rejected: Withdrawal request #${wd.id} has already been ${wd.status.toLowerCase()} on ${wd.processedAt ? new Date(wd.processedAt).toLocaleString() : 'a previous action'}.`
+        error: `Duplicate action rejected: Withdrawal request #${wd.id} has already been ${wd.status.toLowerCase()} on ${wd.processedAt ? formatUtcDateTime(wd.processedAt) : 'a previous action'}.`
       });
     }
 

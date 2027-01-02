@@ -9,6 +9,7 @@ import {
   Check
 } from 'lucide-react';
 import { DepositRequest } from '../../types';
+import { formatUtcDateTime, formatUtcDate } from '../../utils/utcTime';
 
 interface DepositHistoryModalProps {
   isOpen: boolean;
@@ -100,7 +101,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
                     <div className="p-2 rounded-xl bg-black/60 border border-neutral-800/80 flex items-center justify-between text-[10px] font-mono text-neutral-400">
                       <span className="truncate max-w-[240px]">
                         Ref: {dep.referenceNumber}
-                        {dep.depositDate ? ` • Date: ${dep.depositDate}` : ''}
+                        {dep.depositDate ? ` • Date: ${formatUtcDate(dep.depositDate)}` : ''}
                       </span>
                       <button
                         onClick={() => handleCopy(dep.referenceNumber!, dep.id)}
@@ -119,7 +120,7 @@ export const DepositHistoryModal: React.FC<DepositHistoryModalProps> = ({
 
                   <div className="flex items-center justify-between text-[10px] text-neutral-500 pt-1 border-t border-neutral-800/60">
                     <span>ID: {dep.id}</span>
-                    <span>{new Date(dep.createdAt).toLocaleString()}</span>
+                    <span className="font-mono">{formatUtcDateTime(dep.createdAt)}</span>
                   </div>
                 </div>
               );

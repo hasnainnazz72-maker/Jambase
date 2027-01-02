@@ -15,7 +15,10 @@ import {
   PlatformNotice,
   AuditLogEntry,
   PlatformCurrencyConfig,
-  TaskCommissionRecord
+  TaskCommissionRecord,
+  TeamRewardMilestone,
+  TeamRewardClaim,
+  TeamRewardEligibilityOverride
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -41,6 +44,9 @@ export interface PlatformDatabaseSchema {
   artists: any[];
   notices: PlatformNotice[];
   userTasks: Record<string, TaskItem[]>;
+  teamRewardMilestones?: TeamRewardMilestone[];
+  teamRewardClaims?: TeamRewardClaim[];
+  teamRewardEligibilityOverrides?: Record<string, TeamRewardEligibilityOverride>;
   auditLogs?: AuditLogEntry[];
   currencyConfig?: PlatformCurrencyConfig;
   telegramSupportConfig: {

@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { User, Transaction, IncomeRecord, TicketPurchase, ReferralMember, AdminMemberSummary, AdminMemberDetail, CurrencyCode } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface MemberManagementViewProps {
   onRefreshOverview?: () => void;
@@ -780,10 +781,10 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                       </td>
 
                       {/* Last Activity */}
-                      <td className="py-3.5 px-4 text-slate-400 text-[11px]">
-                        <div>{member.lastActiveAt ? new Date(member.lastActiveAt).toLocaleDateString() : 'Recent'}</div>
+                      <td className="py-3.5 px-4 text-slate-400 text-[10px] font-mono whitespace-nowrap">
+                        <div>{member.lastActiveAt ? formatUtcDateTime(member.lastActiveAt) : 'Recent'}</div>
                         <div className="text-[10px] text-slate-500 font-mono">
-                          Reg: {new Date(member.createdAt).toLocaleDateString()}
+                          Reg: {formatUtcDateTime(member.createdAt)}
                         </div>
                       </td>
 
@@ -1053,7 +1054,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                       </div>
                       <div className="flex justify-between py-1 border-b border-slate-800/60">
                         <span className="text-slate-400">Registered On:</span>
-                        <span className="text-slate-300">{new Date(detailData.user.createdAt).toLocaleString()}</span>
+                        <span className="text-slate-300 font-mono">{formatUtcDateTime(detailData.user.createdAt)}</span>
                       </div>
                     </div>
 
@@ -1129,7 +1130,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                                   <div className="flex items-center gap-3 text-[10px] text-slate-500 font-mono mt-1">
                                     <span>ID: {tx.id}</span>
                                     <span>•</span>
-                                    <span>{new Date(tx.createdAt).toLocaleString()}</span>
+                                    <span>{formatUtcDateTime(tx.createdAt)}</span>
                                     {tx.adminOperator && <span>• Admin: {tx.adminOperator}</span>}
                                   </div>
                                 </div>
@@ -1192,7 +1193,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                             </div>
                             <p className="text-slate-400 text-[11px] mt-0.5">{inc.notes || 'ETB VIP Yield credited'}</p>
                             <p className="text-[10px] text-slate-500 font-mono mt-1">
-                              TX: {inc.transactionId} • {new Date(inc.timestamp).toLocaleString()}
+                              TX: {inc.transactionId} • {formatUtcDateTime(inc.timestamp)}
                             </p>
                           </div>
 
@@ -1239,7 +1240,7 @@ export const MemberManagementView: React.FC<MemberManagementViewProps> = ({ onRe
                               Principal: <strong>{p.totalAmount.toLocaleString()} ETB</strong> • Profit Yield: <strong className="text-emerald-400">+{(p.profitAmount ?? 0).toLocaleString()} ETB</strong>
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono mt-1">
-                              Order #{p.id} • Purchased: {new Date(p.createdAt || (p as any).purchasedAt || Date.now()).toLocaleString()}
+                              Order #{p.id} • Purchased: {formatUtcDateTime(p.createdAt || (p as any).purchasedAt)}
                             </div>
                           </div>
 

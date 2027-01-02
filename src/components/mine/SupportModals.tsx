@@ -13,6 +13,7 @@ import {
   Check
 } from 'lucide-react';
 import { PlatformNotice } from '../../types';
+import { formatUtcDate } from '../../utils/utcTime';
 
 interface SupportModalProps {
   type?: 'announcements' | 'help' | 'contact';
@@ -227,7 +228,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-[#d8b268]/15 text-[#f0d395] border border-[#d8b268]/30">
                       {notice.type}
                     </span>
-                    <span className="text-[10px] text-neutral-500">{notice.date}</span>
+                    <span className="text-[10px] text-neutral-500 font-mono">{formatUtcDate(notice.date, notice.date)}</span>
                   </div>
                   <h4 className="font-extrabold text-white text-xs">{notice.title}</h4>
                   <p className="text-neutral-400 text-[11px] leading-relaxed">{notice.content}</p>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Lock } from 'lucide-react';
 import { User, WithdrawalRequest } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface FrozenAssetsModalProps {
   isOpen: boolean;
@@ -75,7 +76,7 @@ export const FrozenAssetsModal: React.FC<FrozenAssetsModalProps> = ({
                       <span>Hold Amount: <strong className="text-white">{fmt(w.amount)} ETB</strong></span>
                       <span>Net Payout: <strong className="text-emerald-300 font-mono">{fmt(w.netAmount)} ETB</strong></span>
                     </div>
-                    <span className="text-[10px] text-neutral-500 block">Submitted: {new Date(w.createdAt).toLocaleString()}</span>
+                    <span className="text-[10px] text-neutral-500 block font-mono">Submitted: {formatUtcDateTime(w.createdAt)}</span>
                   </div>
                 );
               })

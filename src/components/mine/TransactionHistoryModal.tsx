@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, FileText } from 'lucide-react';
 import { Transaction } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface TransactionHistoryModalProps {
   isOpen: boolean;
@@ -114,7 +115,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                       <p className="text-[11px] text-neutral-400 mt-0.5 truncate">{tx.description}</p>
                       <div className="flex items-center justify-between text-[10px] text-neutral-500 mt-1 font-mono">
                         <span>ID: {tx.id}</span>
-                        <span>{new Date(tx.createdAt).toLocaleString()}</span>
+                        <span>{formatUtcDateTime(tx.createdAt)}</span>
                       </div>
                     </div>
 

@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import { AppReleaseInfo } from '../../types';
 import { MNG_MEDIA } from '../../data/mngMedia';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { formatUtcDate } from '../../utils/utcTime';
 
 interface DownloadAppViewProps {
   onBack: () => void;
@@ -406,7 +407,7 @@ export const DownloadAppView: React.FC<DownloadAppViewProps> = ({ onBack }) => {
                   <span>Release Date</span>
                 </div>
                 <div className="font-mono font-bold text-[#F7F3EA]">
-                  {release?.releaseDate || 'Not published'}
+                  {release?.releaseDate ? formatUtcDate(release.releaseDate, release.releaseDate) : 'Not published'}
                 </div>
               </div>
 

@@ -17,6 +17,7 @@ import confetti from 'canvas-confetti';
 import { TaskItem, User, TaskReferralSummary } from '../../types';
 import { api } from '../../services/api';
 import { getCanonicalSiteUrl } from '../../utils/siteUrl';
+import { TeamAchievementSection } from '../tasks/TeamAchievementSection';
 
 interface TaskViewProps {
   tasks: TaskItem[];
@@ -98,6 +99,7 @@ export const TaskView: React.FC<TaskViewProps> = ({
   onRefresh,
   onNavigateTab
 }) => {
+  const [sectionTab, setSectionTab] = useState<'team_abc' | 'direct'>('team_abc');
   const [tasks, setTasks] = useState<TaskItem[]>(
     initialTasks && initialTasks.length > 0 ? initialTasks : FALLBACK_MILESTONES
   );
@@ -199,6 +201,42 @@ export const TaskView: React.FC<TaskViewProps> = ({
 
   return (
     <div id="task-view-container" className="pb-28 space-y-4">
+      {/* Luxury Black & Gold Task Mode Switcher */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#0b0d12] border border-[#D8B268]/30">
+        <button
+          type="button"
+          id="task-tab-team-abc"
+          onClick={() => setSectionTab('team_abc')}
+          className={`min-h-[42px] px-3 py-2 rounded-xl text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+            sectionTab === 'team_abc'
+              ? 'mng-gold-surface shadow-[0_4px_14px_rgba(216,178,104,0.22)]'
+              : 'text-[#C5BDA9] hover:text-[#F8E5B6]'
+          }`}
+        >
+          ABC Team Rewards
+        </button>
+        <button
+          type="button"
+          id="task-tab-direct"
+          onClick={() => setSectionTab('direct')}
+          className={`min-h-[42px] px-3 py-2 rounded-xl text-[11px] font-extrabold transition-colors whitespace-nowrap cursor-pointer ${
+            sectionTab === 'direct'
+              ? 'mng-gold-surface shadow-[0_4px_14px_rgba(216,178,104,0.22)]'
+              : 'text-[#C5BDA9] hover:text-[#F8E5B6]'
+          }`}
+        >
+          Direct Milestones
+        </button>
+      </div>
+
+      {sectionTab === 'team_abc' ? (
+        <TeamAchievementSection
+          user={user}
+          onRefresh={onRefresh}
+          onNavigateTab={onNavigateTab}
+        />
+      ) : (
+      <>
       {/* 1. Hero Header Card */}
       <section className="relative overflow-hidden rounded-3xl mng-card-gold border border-[#D8B268]/40 p-5 shadow-[0_18px_42px_rgba(0,0,0,0.68)]">
         <div
@@ -530,6 +568,8 @@ export const TaskView: React.FC<TaskViewProps> = ({
           <li>Claimed rewards are credited <strong className="text-emerald-300">directly to your ETB wallet</strong> immediately upon verification.</li>
         </ul>
       </section>
+      </>
+      )}
     </div>
   );
 };

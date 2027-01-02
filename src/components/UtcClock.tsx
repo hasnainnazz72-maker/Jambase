@@ -1,32 +1,20 @@
 import React, { useState, useEffect } from 'react';
-
-function formatUtcTime(): string {
-  const now = new Date();
-  const hours = String(now.getUTCHours()).padStart(2, '0');
-  const mins = String(now.getUTCMinutes()).padStart(2, '0');
-  const secs = String(now.getUTCSeconds()).padStart(2, '0');
-  return `${hours}:${mins}:${secs} UTC`;
-}
+import { formatUtcNow, getUtcCountdownToNextDay } from '../utils/utcTime';
 
 export function getUtcCountdownString(): string {
-  const now = new Date();
-  const nextUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-  const diffMs = Math.max(0, nextUtc.getTime() - now.getTime());
-  const hours = Math.floor(diffMs / (1000 * 60 * 60));
-  const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
-  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return getUtcCountdownToNextDay();
 }
 
 /**
- * Isolated 1-second UTC clock so parent Header/views never re-render every second.
+ * Isolated 1-second universal UTC clock ("YYYY-MM-DD HH:mm:ss UTC")
+ * synchronized with authoritative server UTC time.
  */
 export const UtcClock: React.FC<{ className?: string }> = React.memo(({ className }) => {
-  const [utcTime, setUtcTime] = useState<string>(() => formatUtcTime());
+  const [utcTime, setUtcTime] = useState<string>(() => formatUtcNow());
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setUtcTime(formatUtcTime());
+      setUtcTime(formatUtcNow());
     }, 1000);
     return () => clearInterval(interval);
   }, []);

@@ -22,8 +22,13 @@ import {
   TaskCommissionRecord,
   TasksDashboardResponse,
   AppReleaseInfo,
-  AppUpdateCheckResponse
+  AppUpdateCheckResponse,
+  TeamRewardsDashboardResponse,
+  TeamRewardMilestone,
+  TeamRewardClaim,
+  AdminTeamRewardsOverviewResponse
 } from '../types';
+import { syncServerClock } from '../utils/utcTime';
 
 export interface IncomeWalletSnapshot {
   balance: number;
@@ -556,6 +561,7 @@ export const api = {
       if (res.ok) {
         const data = await res.json();
         if (data && data.success) {
+          syncServerClock(data.serverUtcMs ?? data.serverUtc ?? data.serverTime);
           try {
             localStorage.setItem(
               'mng_public_bootstrap_v1',
@@ -916,13 +922,92 @@ export const api = {
     return data;
   },
 
+  async getTeamRewardsDashboard(): Promise<TeamRewardsDashboardResponse> {
+    const res = await fetch('/api/team-rewards/dashboard', {
+      headers: getUserHeaders(),
+      cache: 'no-store',
+      signal: getMemberRequestSignal()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch team achievement rewards');
+    syncServerClock(data?.serverUtcMs ?? data?.serverUtc);
+    return data;
+  },
+
+  async claimTeamReward(milestoneId: string): Promise<TeamRewardsDashboardResponse & { message: string; status: 'claimed' | 'pending'; claim: TeamRewardClaim }> {
+    const res = await fetchWithTimeout('/api/team-rewards/claim', {
+      method: 'POST',
+      headers: getUserHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ milestoneId })
+    }, 20000);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Unable to claim team reward');
+    return data;
+  },
+
+  async getAdminTeamRewards(): Promise<AdminTeamRewardsOverviewResponse> {
+    const res = await fetch('/api/admin/team-rewards', {
+      headers: getAdminHeaders(),
+      cache: 'no-store'
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch admin team rewards');
+    syncServerClock(data?.serverUtcMs ?? data?.serverUtc);
+    return data;
+  },
+
+  async updateAdminTeamRewardMilestones(milestones: TeamRewardMilestone[]): Promise<{ success: boolean; message: string; milestones: TeamRewardMilestone[] }> {
+    const res = await fetch('/api/admin/team-rewards/milestones', {
+      method: 'PUT',
+      headers: getAdminHeaders(),
+      body: JSON.stringify({ milestones })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to save milestone configuration');
+    return data;
+  },
+
+  async resetAdminTeamRewardMilestones(): Promise<{ success: boolean; message: string; milestones: TeamRewardMilestone[] }> {
+    const res = await fetch('/api/admin/team-rewards/milestones/reset', {
+      method: 'POST',
+      headers: getAdminHeaders()
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to reset milestones');
+    return data;
+  },
+
+  async processAdminTeamRewardClaim(claimId: string, action: 'Approve' | 'Reject', rejectReason?: string): Promise<{ success: boolean; message: string; claim: TeamRewardClaim }> {
+    const res = await fetch(`/api/admin/team-rewards/claims/${encodeURIComponent(claimId)}/action`, {
+      method: 'POST',
+      headers: getAdminHeaders(),
+      body: JSON.stringify({ action, rejectReason })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to process team reward claim');
+    return data;
+  },
+
+  async setAdminTeamRewardEligibility(userId: string, eligible: boolean, reason?: string): Promise<{ success: boolean; message: string }> {
+    const res = await fetch(`/api/admin/team-rewards/eligibility/${encodeURIComponent(userId)}`, {
+      method: 'POST',
+      headers: getAdminHeaders(),
+      body: JSON.stringify({ eligible, reason })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to update member eligibility');
+    return data;
+  },
+
   // Admin APIs
   async getAdminOverview(): Promise<AdminOverviewResponse> {
     const res = await fetch('/api/admin/overview', {
       headers: getAdminHeaders()
     });
     if (!res.ok) throw new Error('Failed to fetch admin overview');
-    return res.json();
+    const data = await res.json();
+    syncServerClock(data?.serverUtcMs ?? data?.serverUtc ?? data?.serverTime);
+    return data;
   },
 
   async processWithdrawal(id: string, action: 'Approve' | 'Reject' | 'Complete', rejectReason?: string, adminNotes?: string) {

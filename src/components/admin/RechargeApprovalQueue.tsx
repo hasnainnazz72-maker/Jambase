@@ -22,6 +22,7 @@ import {
 import { DepositRequest } from '../../types';
 import { api } from '../../services/api';
 import { PaymentSlipLightbox, SlipPreviewData } from './PaymentSlipLightbox';
+import { formatUtcDateTime, formatUtcDate } from '../../utils/utcTime';
 
 interface RechargeApprovalQueueProps {
   deposits: DepositRequest[];
@@ -498,7 +499,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                       </span>
                     </div>
                     <span className="text-[10px] text-neutral-500 font-mono block">
-                      Submitted: {new Date(dep.createdAt).toLocaleString()}
+                      Submitted: {formatUtcDateTime(dep.createdAt)}
                     </span>
                   </div>
 
@@ -564,7 +565,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                     {dep.depositDate && (
                       <div className="sm:col-span-2">
                         <span className="text-neutral-500">Submitted Deposit Date: </span>
-                        <strong className="text-[#f0d395] font-mono">{dep.depositDate}</strong>
+                        <strong className="text-[#f0d395] font-mono">{formatUtcDate(dep.depositDate, dep.depositDate)}</strong>
                       </div>
                     )}
                   </div>
@@ -651,7 +652,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                     </div>
                     <p className="text-[11px] text-neutral-400">
                       Approved by <strong className="text-neutral-200">{dep.approvedBy || 'Admin'}</strong> on{' '}
-                      {dep.processedAt ? new Date(dep.processedAt).toLocaleString() : 'Recent'}. Amount +{formatEtb(dep.amount)} added to member&apos;s ETB balance.
+                      <span className="font-mono">{dep.processedAt ? formatUtcDateTime(dep.processedAt) : 'Recent'}</span>. Amount +{formatEtb(dep.amount)} added to member&apos;s ETB balance.
                     </p>
                   </div>
                 )}
@@ -771,7 +772,7 @@ export const RechargeApprovalQueue: React.FC<RechargeApprovalQueueProps> = ({
                   {activeApprovalDeposit.depositDate && (
                     <div className="flex justify-between items-center pb-2 border-b border-white/5">
                       <span className="text-neutral-400 font-sans">Deposit Date:</span>
-                      <span className="text-[#f0d395] font-bold">{activeApprovalDeposit.depositDate}</span>
+                      <span className="text-[#f0d395] font-bold">{formatUtcDate(activeApprovalDeposit.depositDate, activeApprovalDeposit.depositDate)}</span>
                     </div>
                   )}
 

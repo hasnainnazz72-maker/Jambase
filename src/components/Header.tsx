@@ -55,9 +55,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         {isHomePage ? (
           <div className="flex flex-col min-w-0">
             <MngBrandMark size="xs" showWordmark={true} className="text-[13px]" />
-            <div className="flex items-center gap-1 text-[9px] font-mono tabular-nums text-[#8d96a8] leading-none mt-1 pl-[38px]">
+            <div className="flex items-center gap-1 text-[8.5px] sm:text-[9.5px] font-mono tabular-nums text-[#8d96a8] leading-none mt-1 pl-[38px] whitespace-nowrap">
               <Clock size={8} className="text-[#D8B268] shrink-0" />
-              <UtcClock className="truncate" />
+              <UtcClock className="whitespace-nowrap" />
             </div>
           </div>
         ) : (
@@ -65,9 +65,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <h2 className="font-display text-sm font-bold text-[#F7F3EA] tracking-wide truncate">
               {getTabTitle()}
             </h2>
-            <div className="flex items-center gap-1 text-[10px] font-mono tabular-nums text-[#8d96a8]">
-              <Clock size={9} className="text-[#D8B268]" />
-              <UtcClock />
+            <div className="flex items-center gap-1 text-[8.5px] sm:text-[9.5px] font-mono tabular-nums text-[#8d96a8] whitespace-nowrap">
+              <Clock size={8} className="text-[#D8B268] shrink-0" />
+              <UtcClock className="whitespace-nowrap" />
             </div>
           </div>
         )}

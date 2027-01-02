@@ -10,6 +10,7 @@ import {
   Check
 } from 'lucide-react';
 import { User } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 import { TeamResponse } from '../../services/api';
 import { ETB_VIP_TIERS } from '../../data/seedData';
 import { getCanonicalSiteUrl } from '../../utils/siteUrl';
@@ -261,8 +262,8 @@ export const TeamReportModal: React.FC<TeamReportModalProps> = ({
                       <span className="text-[10px] text-neutral-400 block mt-0.5">
                         Deposit: <strong className="text-white">{(member.totalDeposit || 0).toLocaleString()} ETB</strong> • Balance: {(member.balance || 0).toLocaleString()} ETB
                       </span>
-                      <span className="text-[9px] text-neutral-500 mt-0.5 block">
-                        Joined: {new Date(member.registeredAt).toLocaleDateString()}
+                      <span className="text-[9px] text-neutral-500 mt-0.5 block font-mono">
+                        Joined: {formatUtcDateTime(member.registeredAt)}
                       </span>
                     </div>
                   </div>

@@ -55,6 +55,9 @@ import { MemberManagementView } from './MemberManagementView';
 import { WithdrawalApprovalQueue } from './WithdrawalApprovalQueue';
 import { RechargeApprovalQueue } from './RechargeApprovalQueue';
 import { ApkReleaseManager } from './ApkReleaseManager';
+import { TeamRewardsAdminView } from './TeamRewardsAdminView';
+import { UtcClock } from '../UtcClock';
+import { formatUtcDateTime, formatUtcNow, getUtcDateKey } from '../../utils/utcTime';
 
 interface AdminPortalProps {
   onBackToWebsite: () => void;
@@ -74,7 +77,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Admin Dashboard state
-  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'etb_finance' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups' | 'apk'>('members');
+  const [activeTab, setActiveTab] = useState<'members' | 'recharges' | 'withdrawals' | 'team_rewards' | 'etb_finance' | 'activity' | 'referrals' | 'tickets' | 'notices' | 'telegram' | 'metrics' | 'backups' | 'apk'>('members');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -162,7 +165,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
     try {
       const res = await api.getAdminOverview();
       setOverview(res);
-      setLastSyncTime(new Date().toLocaleTimeString());
+      setLastSyncTime(formatUtcNow());
       if (res.recentAuditLogs) {
         setAuditLogsList(res.recentAuditLogs);
       }
@@ -448,7 +451,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
   };
 
   const handleRestoreBackup = async (snapshot: BackupSnapshot) => {
-    const confirmText = `Are you sure you want to restore the database to backup snapshot "${snapshot.filename}" (${new Date(snapshot.createdAt).toLocaleString()})?\n\nA safety snapshot of the current database state will be created automatically before restoring.`;
+    const confirmText = `Are you sure you want to restore the database to backup snapshot "${snapshot.filename}" (${formatUtcDateTime(snapshot.createdAt)})?\n\nA safety snapshot of the current database state will be created automatically before restoring.`;
     if (!window.confirm(confirmText)) return;
 
     setRestoringSnapshotId(snapshot.id);
@@ -485,7 +488,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(dbData, null, 2));
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute("href", dataStr);
-      downloadAnchor.setAttribute("download", `mng_music_vip_database_backup_${new Date().toISOString().slice(0, 10)}.json`);
+      downloadAnchor.setAttribute("download", `mng_music_vip_database_backup_${getUtcDateKey()}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
@@ -664,8 +667,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             {/* Live Real-Time Sync Indicator */}
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-[11px] font-mono shadow-inner">
               <span className={`w-2.5 h-2.5 rounded-full ${sseConnected ? 'bg-emerald-400 animate-pulse shadow-md shadow-emerald-500/50' : 'bg-amber-400'}`} />
-              <span className="text-neutral-200 font-bold">{sseConnected ? 'Live Real-Time Sync' : 'Live Syncing'}</span>
-              {lastSyncTime && <span className="text-neutral-500 text-[10px]">({lastSyncTime})</span>}
+              <span className="text-neutral-200 font-bold">{sseConnected ? 'Live Sync' : 'Syncing'}</span>
+              <span className="text-[#f0d395] text-[10px]">• <UtcClock /></span>
+              {lastSyncTime && <span className="hidden lg:inline text-neutral-500 text-[10px]">(Last: {lastSyncTime})</span>}
             </div>
 
             <button
@@ -822,6 +826,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
             { id: 'members', label: 'Member Management', count: overview?.totalRegisteredMembers || overview?.totalUsers, highlight: true },
             { id: 'recharges', label: 'Pending Recharge', count: overview?.pendingDeposits, isPendingHighlight: (overview?.pendingDeposits || 0) > 0 },
             { id: 'withdrawals', label: 'Withdrawal Approvals', count: overview?.pendingWithdrawals, isPendingHighlight: (overview?.pendingWithdrawals || 0) > 0 },
+            { id: 'team_rewards', label: 'Team Rewards', isEtbTab: true },
             { id: 'etb_finance', label: 'ETB Finance & Settings', isEtbTab: true },
             { id: 'activity', label: 'Live Activity & Sync', count: (auditLogsList.length || overview?.recentAuditLogs?.length) || undefined, isLive: true },
             { id: 'referrals', label: 'Referral Compliance', count: overview?.totalReferrals },
@@ -867,6 +872,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
               {tab.id === 'members' && <Users size={13} />}
               {tab.id === 'recharges' && <ArrowDownLeft size={13} />}
               {tab.id === 'withdrawals' && <Clock size={13} />}
+              {tab.id === 'team_rewards' && <Award size={13} />}
               {tab.id === 'etb_finance' && <Coins size={13} />}
               {tab.id === 'activity' && <Activity size={13} className={sseConnected ? 'text-emerald-400 animate-pulse' : ''} />}
               {tab.id === 'backups' && <Database size={13} />}
@@ -913,6 +919,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
           <WithdrawalApprovalQueue
             withdrawals={overview?.withdrawalsList || []}
             onRefresh={loadDashboardData}
+            onSetActionMsg={setActionMsg}
+          />
+        )}
+
+        {/* TAB: ABC TEAM ACHIEVEMENT & REWARDS MANAGEMENT */}
+        {activeTab === 'team_rewards' && (
+          <TeamRewardsAdminView
+            onRefreshOverview={loadDashboardData}
             onSetActionMsg={setActionMsg}
           />
         )}
@@ -1071,7 +1085,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                 </div>
                 {currencyConfig?.updatedAt && (
                   <span className="text-[11px] font-mono text-neutral-500">
-                    Updated: {new Date(currencyConfig.updatedAt).toLocaleString()}
+                    Updated: {formatUtcDateTime(currencyConfig.updatedAt)}
                   </span>
                 )}
               </div>
@@ -1357,9 +1371,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                           </div>
                         </div>
 
-                        <div className="text-[10px] text-neutral-500 font-mono shrink-0 sm:text-right">
-                          <div>{new Date(log.timestamp).toLocaleTimeString()}</div>
-                          <div>{new Date(log.timestamp).toLocaleDateString()}</div>
+                        <div className="text-[10px] text-neutral-500 font-mono shrink-0 sm:text-right whitespace-nowrap">
+                          <div>{formatUtcDateTime(log.timestamp)}</div>
                         </div>
                       </div>
                     );
@@ -1405,7 +1418,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                     <div className="grid grid-cols-2 gap-2 text-xs bg-black/40 p-2.5 rounded-xl border border-neutral-850 font-mono text-neutral-300">
                       <div>Deposit: <strong className="text-emerald-400">{(ref.totalDeposit || (ref as any).depositAmount || 0).toLocaleString()} ETB</strong></div>
                       <div>Level: <strong className="text-white">Tier {ref.level || 1}</strong></div>
-                      <div className="col-span-2">Joined: {ref.registeredAt ? new Date(ref.registeredAt).toLocaleDateString() : ((ref as any).joinDate ? new Date((ref as any).joinDate).toLocaleDateString() : 'N/A')}</div>
+                      <div className="col-span-2">Joined: {formatUtcDateTime(ref.registeredAt || (ref as any).joinDate)}</div>
                       {ref.disqualifiedReason && (
                         <div className="col-span-2 text-red-400">Reason: {ref.disqualifiedReason}</div>
                       )}
@@ -1749,7 +1762,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                     </span>
                   </div>
                   <span className="text-[11px] text-neutral-500 font-mono">
-                    Audited at: {new Date(integrityReport.timestamp).toLocaleTimeString()} UTC
+                    Audited at: {formatUtcDateTime(integrityReport.timestamp)}
                   </span>
                 </div>
 
@@ -1900,7 +1913,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onBackToWebsite }) => 
                           <span>Purchases: {b.metadata?.totalPurchases ?? 0}</span>
                           <span>Withdrawals: {b.metadata?.totalWithdrawals ?? 0}</span>
                           <span>Checksum: {(b.checksum || '').slice(0, 8)}...</span>
-                          <span>Created: {new Date(b.createdAt).toLocaleString()}</span>
+                          <span>Created: {formatUtcDateTime(b.createdAt)}</span>
                         </div>
                       </div>
 

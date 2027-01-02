@@ -4,6 +4,7 @@ import confetti from 'canvas-confetti';
 import { IncomeResponse, api } from '../../services/api';
 import { TicketPurchase } from '../../types';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { formatUtcDateTime, getUtcCountdownToNextDay, getUtcDateKey } from '../../utils/utcTime';
 
 interface IncomeViewProps {
   incomeData: IncomeResponse | null;
@@ -55,7 +56,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   };
   const currentRate = getRate(currentVipLevel);
 
-  const todayUtc = new Date().toISOString().slice(0, 10);
+  const todayUtc = getUtcDateKey();
   const isClaimedToday = activeUser?.lastProfitClaimDate_ETB === todayUtc;
 
   const todayVipProfit = activeUser?.todayEtbProfit ?? 0;
@@ -67,14 +68,9 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
   const availablePercent = totalAssets > 0 ? Math.round((availableBalance / totalAssets) * 100) : 100;
 
   useEffect(() => {
+    setUtcCountdown(getUtcCountdownToNextDay());
     const timer = setInterval(() => {
-      const now = new Date();
-      const nextUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
-      const diffMs = nextUtc.getTime() - now.getTime();
-      const hours = Math.floor(diffMs / (1000 * 60 * 60));
-      const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-      const secs = Math.floor((diffMs % (1000 * 60)) / 1000);
-      setUtcCountdown(`${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
+      setUtcCountdown(getUtcCountdownToNextDay());
     }, 1000);
     return () => clearInterval(timer);
   }, []);
@@ -233,7 +229,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
               <div className="mt-1 flex justify-between text-neutral-500 text-[10px]">
                 <span>TX: {rec.transactionId}</span>
                 <span>VIP {rec.vipLevel} ({(rec.dailyRate * 100).toFixed(1)}%)</span>
-                <span>{new Date(rec.timestamp).toUTCString().slice(0, 16)}</span>
+                <span className="font-mono">{formatUtcDateTime(rec.timestamp)}</span>
               </div>
             </div>
           ))

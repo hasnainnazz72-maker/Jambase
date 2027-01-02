@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { FinanceResponse, api } from '../../services/api';
+import { formatUtcDateTime, getUtcDateKey } from '../../utils/utcTime';
 import { PlatformCurrencyConfig } from '../../types';
 import { ETB_CBE_BANK_INFO, ETB_TELEBIRR_INFO, ETHIOPIAN_BANKS, DEFAULT_CURRENCY_CONFIG } from '../../data/seedData';
 
@@ -47,7 +48,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [selectedDepositMethod, setSelectedDepositMethod] = useState<'telebirr' | 'cbe'>('telebirr');
   const activeDepositInfo = selectedDepositMethod === 'telebirr' ? telebirrInfo : cbeInfo;
   const [etbDepositAmount, setEtbDepositAmount] = useState<string>('2000');
-  const [etbDepositDate, setEtbDepositDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [etbDepositDate, setEtbDepositDate] = useState<string>(() => getUtcDateKey());
   const [etbReferenceNumber, setEtbReferenceNumber] = useState<string>('');
   const [paymentSlipUrl, setPaymentSlipUrl] = useState<string>('');
   const [slipFileName, setSlipFileName] = useState<string>('');
@@ -479,7 +480,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <div key={tx.id} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-[#121621]/80 border border-white/5">
                     <div className="min-w-0 flex-1 pr-2">
                       <span className="font-semibold text-white block truncate">{tx.title}</span>
-                      <span className="text-[10px] text-neutral-500">{new Date(tx.createdAt).toLocaleDateString()}</span>
+                      <span className="text-[10px] text-neutral-500 font-mono">{formatUtcDateTime(tx.createdAt)}</span>
                     </div>
                     <span className={`font-extrabold whitespace-nowrap tabular-nums ${isCredit ? 'text-emerald-400' : 'text-neutral-300'}`}>
                       {isCredit ? '+' : '-'}{formatEtb(tx.amount)}
@@ -668,7 +669,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           <div>
             <label className="text-xs font-bold text-emerald-300 mb-1 flex items-center gap-1.5">
-              <Calendar size={12} /> Transfer Date *
+              <Calendar size={12} /> Transfer Date (UTC) *
             </label>
             <input
               type="date"
@@ -940,7 +941,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       <div className="font-bold text-white truncate">{tx.title}</div>
                       <div className="text-[10px] text-neutral-400 truncate mt-0.5">{tx.description}</div>
                       <div className="text-[9px] text-neutral-500 mt-1 flex items-center gap-2">
-                        <span>{new Date(tx.createdAt).toLocaleString()}</span>
+                        <span className="font-mono">{formatUtcDateTime(tx.createdAt)}</span>
                         {renderStatusBadge(tx.status)}
                       </div>
                     </div>
@@ -970,7 +971,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     <span className="font-mono">Ref: {dep.referenceNumber || dep.id}</span>
                     {renderStatusBadge(dep.status)}
                   </div>
-                  <div className="text-[10px] text-neutral-500">{new Date(dep.createdAt).toLocaleString()}</div>
+                  <div className="text-[10px] text-neutral-500 font-mono">{formatUtcDateTime(dep.createdAt)}</div>
                   {dep.rejectReason && (
                     <div className="text-[10px] text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-2 py-1">
                       Reason: {dep.rejectReason}
@@ -1001,7 +1002,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     <span>Net: {formatEtb(wd.netAmount || wd.amount)}</span>
                     {renderStatusBadge(wd.status)}
                   </div>
-                  <div className="text-[10px] text-neutral-500">{new Date(wd.createdAt).toLocaleString()}</div>
+                  <div className="text-[10px] text-neutral-500 font-mono">{formatUtcDateTime(wd.createdAt)}</div>
                   {wd.rejectReason && (
                     <div className="text-[10px] text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-2 py-1">
                       Reason: {wd.rejectReason}

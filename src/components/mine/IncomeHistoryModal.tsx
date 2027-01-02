@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, TrendingUp } from 'lucide-react';
 import { IncomeRecord, User } from '../../types';
+import { formatUtcDateTime } from '../../utils/utcTime';
 
 interface IncomeHistoryModalProps {
   isOpen: boolean;
@@ -194,7 +195,7 @@ export const IncomeHistoryModal: React.FC<IncomeHistoryModalProps> = ({
 
                     <div className="flex items-center justify-between text-[10px] text-neutral-500 pt-1 border-t border-neutral-800/60 font-mono">
                       <span>TX: {record.transactionId}</span>
-                      <span>{new Date(record.timestamp).toLocaleDateString()} {new Date(record.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC</span>
+                      <span>{formatUtcDateTime(record.timestamp)}</span>
                     </div>
                   </div>
                 );

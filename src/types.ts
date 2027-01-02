@@ -535,3 +535,139 @@ export interface AppUpdateCheckResponse {
   latestRelease: AppReleaseInfo;
 }
 
+export type TeamRewardStatus = 'LOCKED' | 'AVAILABLE' | 'PENDING' | 'CLAIMED';
+
+export interface TeamRewardMilestone {
+  id: string;
+  order: number;
+  title: string;
+  requiredMembers: number;
+  rewardAmount: number;
+  enabled: boolean;
+  requiresApproval?: boolean;
+  updatedAt?: string;
+}
+
+export interface TeamRewardMilestoneView extends TeamRewardMilestone {
+  status: TeamRewardStatus;
+  progressMembers: number;
+  remainingMembers: number;
+  progressPercent: number;
+  claimId?: string;
+  claimedAt?: string;
+  transactionId?: string;
+  rejectReason?: string;
+}
+
+export interface TeamRewardClaim {
+  id: string;
+  userId: string;
+  username: string;
+  milestoneId: string;
+  milestoneTitle: string;
+  requiredMembers: number;
+  rewardAmount: number;
+  currency: 'ETB';
+  verifiedAbcCountAtClaim: number;
+  levelACountAtClaim: number;
+  levelBCountAtClaim: number;
+  levelCCountAtClaim: number;
+  status: 'pending' | 'claimed' | 'rejected';
+  idempotencyKey: string;
+  transactionId?: string;
+  incomeRecordId?: string;
+  createdAt: string;
+  processedAt?: string;
+  processedBy?: string;
+  rejectReason?: string;
+  notes?: string;
+}
+
+export interface TeamRewardEligibilityOverride {
+  userId: string;
+  eligible: boolean;
+  reason?: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface TeamRewardsDashboardSummary {
+  totalAbcActiveMembers: number;
+  totalAbcAllMembers: number;
+  levelAActiveMembers: number;
+  levelBActiveMembers: number;
+  levelCActiveMembers: number;
+  levelAAllMembers: number;
+  levelBAllMembers: number;
+  levelCAllMembers: number;
+  currentAchievementTitle: string;
+  currentAchievementTarget: number | null;
+  nextMilestoneTitle: string | null;
+  nextMilestoneTarget: number | null;
+  nextMilestoneReward: number | null;
+  remainingMembersForNext: number;
+  progressPercent: number;
+  totalRewardsEarnedEtb: number;
+  totalRewardsClaimedEtb: number;
+  availableRewardsEtb: number;
+  pendingRewardsEtb: number;
+  totalPossibleRewardsEtb: number;
+  claimedCount: number;
+  availableCount: number;
+  pendingCount: number;
+  totalMilestonesCount: number;
+  isEligible: boolean;
+  ineligibilityReason?: string;
+  currency: 'ETB';
+}
+
+export interface TeamRewardsDashboardResponse {
+  success: boolean;
+  currency: 'ETB';
+  milestones: TeamRewardMilestoneView[];
+  claims: TeamRewardClaim[];
+  summary: TeamRewardsDashboardSummary;
+  user?: User;
+  serverUtc?: string;
+  serverUtcMs?: number;
+}
+
+export interface AdminTeamRewardMemberEligibility {
+  userId: string;
+  username: string;
+  phone?: string;
+  referralCode?: string;
+  levelAActive: number;
+  levelBActive: number;
+  levelCActive: number;
+  totalAbcActive: number;
+  totalAbcAll: number;
+  earnedEtb: number;
+  claimedEtb: number;
+  pendingClaimsCount: number;
+  claimedMilestonesCount: number;
+  accountStatus: string;
+  eligible: boolean;
+  overrideReason?: string;
+}
+
+export interface AdminTeamRewardsOverviewResponse {
+  success: boolean;
+  milestones: TeamRewardMilestone[];
+  claims: TeamRewardClaim[];
+  members: AdminTeamRewardMemberEligibility[];
+  totals: {
+    totalMilestones: number;
+    enabledMilestones: number;
+    totalClaimsCount: number;
+    pendingClaimsCount: number;
+    claimedCount: number;
+    rejectedCount: number;
+    totalClaimedEtb: number;
+    totalPendingEtb: number;
+  };
+  serverUtc: string;
+  serverUtcMs: number;
+}
+
+
